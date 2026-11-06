@@ -126,6 +126,19 @@ inline constexpr const char* kRestartNames[] = {"chord", "bar", "free"};
 inline constexpr const char* kQuantizeNames[] = {"off", "scale", "chord_root"};
 inline constexpr const char* kScaleSourceNames[] = {"global", "own"};
 
+#if ARP_BLEND
+// The morph blend's set input (docs/design/morph-blend.md section 8): horde's SettingSet for `pattern` (MO-17), a per-block snapshot like every
+// other setting. `pattern` is a bank id or `user`; `corner` (0..3) names the user slot when `pattern = user`; `weight` is horde's pooled weight in
+// millionths. Only exists under ARP_BLEND.
+inline constexpr int kMaxSetEntries = 4;
+struct SetEntry {
+  Pattern pattern = Pattern::None;
+  std::int32_t corner = 0;
+  std::int32_t weight = 0;
+  friend constexpr bool operator==(const SetEntry&, const SetEntry&) = default;
+};
+#endif
+
 // Mirrors spec/params.json, key for key (50 settings); tools/core_params_check.py guards the drift.
 // `continuous` ones (gate, swing, vel_fixed, vel_random, gate_random, random_curve, step_time_us) are read at step evaluation; every other
 // one is discrete and applies from the next evaluated step, except `enabled` and `latch`, which
@@ -160,6 +173,12 @@ struct Settings {
   StepUnit chordUnit = StepUnit::Semitones;
   bool chordOn[6] = {true, true, false, false, false, false};
   std::int32_t chordShift[6] = {4, 7, 12, 0, 0, 0};
+#if ARP_BLEND
+  // Not a params.json key: the set horde sends for `pattern` while a morph blends it. Empty (setN = 0) means today's path: `pattern`, and the plain user
+  // pattern. Discrete: applies from the next evaluated step, where `pattern` applies today.
+  std::int32_t setN = 0;
+  SetEntry set[kMaxSetEntries];
+#endif
   friend constexpr bool operator==(const Settings&, const Settings&) = default;
 };
 

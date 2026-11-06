@@ -13,14 +13,16 @@ Keep the relative layout: `core/include` is the include root (`#include "arp/cor
 |---|---|
 | `core/include/arp/arith.h` | 702d89b13848b554a6e32392f5f48a22bbdd157e8a531270f194e0a103f37162 |
 | `core/include/arp/bank_data.h` | 87876a9f7681733500c17e65463f043b1be4f5bda8a77aff5949347c3a4b3723 |
-| `core/include/arp/core.h` | 1dc40a197e02731afb39a83e674376b099f641656dddd8e64b25b3ee0bcb2459 |
+| `core/include/arp/blend.h` | de37759c3655572b8cfa07db0732d630a0fdbd8ebab8bb515071bbc5ce142692 |
+| `core/include/arp/blend_e.h` | 8cf2a7e2230e590529f4656b5c80a6ea1d9a5c8c4e0774dabe2cdbf426b0ba15 |
+| `core/include/arp/core.h` | b6ff7e4ad352eccedba50fefee22f81321db00ac1e8863a15da6dcce7ea4ef2d |
 | `core/include/arp/draw.h` | ed9060b7d13a854f3ed09d0011a0483136df387982d16efafbe65cd2e90c8985 |
 | `core/include/arp/int128.h` | bb2c26a4cea9e04015c18957bf81a0d76b10f332ba72c86416fa41065112b433 |
 | `core/include/arp/pattern.h` | 1ad8f47861d91587aa6df2b6180d85cfc7d611fc8001769d42547cf1714e3899 |
 | `core/include/arp/randomize.h` | 350c63273c532f2e29dfc0c9861b098ca5e1401bd68764cd34015e54eeb4c120 |
 | `core/include/arp/randomize_data.h` | 295eff4629c5c8ae4b62a7bd7233b1af2170c02cb84168fe60c43bb966eb1e35 |
-| `core/include/arp/types.h` | b45f811cdc241a5bf3ab6d76d4cc9fb8b168cb195870cbfdb452afab6879133b |
-| `core/src/core.cpp` | f4bdb3409d35b0206796d46c03cbe47e13a1a4a177fa6d5246c55f2b1ada1f18 |
+| `core/include/arp/types.h` | ba38f2c38ea8bac1c6f7d2881f44cbb4fc886984561b469dcb1afcca0b7e365c |
+| `core/src/core.cpp` | be76258952357b8a0a4f8cb8cfe7b78459c1630ad17acec2b7eadf80d7e16834 |
 | `core/src/randomize.cpp` | 8e4f195774498d1ce2fa605e5be49bfd40199e2e49375f5a85d0bca2ffaa82c5 |
 
 - **Pinned at commit:** the commit that contains this file. horde records `git log -1 --format=%h -- core/ docs/horde-copy-in.md`

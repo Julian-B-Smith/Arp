@@ -540,7 +540,15 @@ void memoryFigure(bool& ok) {
   std::printf("sizeof(arp::Core) = %zu B  (%.1f KiB): every fixed table below lives INSIDE the object, so it is the worst case already;\n", sizeof(Core), static_cast<double>(sizeof(Core)) / 1024);
   std::printf("  place it on the heap or as a member of a long-lived object, not on a small stack.\n");
   std::size_t sum = 0;
+#if ARP_BLEND
+  // Under the blend flag the ONE triple buffer carries all four corners (userSlots_ does not exist), and the writer keeps its latest copy, the resolved set and its scratch.
+  MEM_ROW(cornerSlots_, "corner slots (triple buffer, 4 corners)");
+  std::printf("  %-34s %6d x %4zu B = %8zu B\n", "writer's latest corners", 1, sizeof(CornerSet), sizeof(CornerSet));
+  std::printf("  %-34s %6d x %4zu B = %8zu B\n", "resolved set + scratch", 1, sizeof(Core::res_) + sizeof(Core::prod_), sizeof(Core::res_) + sizeof(Core::prod_));
+  sum += sizeof(CornerSet) + sizeof(Core::res_) + sizeof(Core::prod_);
+#else
   MEM_ROW(userSlots_, "user pattern slots (triple buffer)");
+#endif
   MEM_ROW(chordRec_, "chord stage records (32 held keys)");
   MEM_ROW(chordNote_, "chord stage notes (by key 0..127)");
   MEM_ROW(chordSet_, "chord set H' (distinct keys 0..127)");

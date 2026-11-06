@@ -125,6 +125,23 @@ inline bool setPlant(P& p, const std::string& name) {
     if (name == "randomChordStage") { p.randomChordStage = true; return true; }
   if constexpr (requires { p.musicalOrderOnSample; })
     if (name == "musicalOrderOnSample") { p.musicalOrderOnSample = true; return true; }   // D-039: E13's rejected option A
+#if ARP_BLEND
+  {
+    struct BlendEntry { const char* name; bool Plants::*flag; };
+    static const BlendEntry blendTable[] = {   // the pattern blend's plants (core.h; only exist under the flag)
+        {"blendSetOffByOne", &Plants::blendSetOffByOne},         {"blendCornerIgnored", &Plants::blendCornerIgnored},
+        {"blendKeyByCorner", &Plants::blendKeyByCorner},         {"blendZeroWeightCounts", &Plants::blendZeroWeightCounts},
+        {"blendInvertWeight", &Plants::blendInvertWeight},       {"blendDropHighWater", &Plants::blendDropHighWater},
+        {"blendDrawFromBlock", &Plants::blendDrawFromBlock},     {"blendNoHold", &Plants::blendNoHold},
+        {"holdKeepsReanchor", &Plants::holdKeepsReanchor},       {"holdKeepsRevive", &Plants::holdKeepsRevive},
+        {"holdKeepsBarAnchor", &Plants::holdKeepsBarAnchor},     {"holdKeepsRateSwitch", &Plants::holdKeepsRateSwitch},
+        {"holdKeepsRestartAdopt", &Plants::holdKeepsRestartAdopt}, {"holdKeepsArpOff", &Plants::holdKeepsArpOff},
+        {"holdKeepsPanic", &Plants::holdKeepsPanic},             {"holdKeepsReset", &Plants::holdKeepsReset},
+    };
+    for (const BlendEntry& e : blendTable)
+      if (name == e.name) { p.*(e.flag) = true; return true; }
+  }
+#endif
   return false;
 }
 #endif
@@ -280,6 +297,9 @@ struct Session {
   bool finalReset = true;
   std::optional<UserPattern> userPattern;  // set BEFORE prepare (SPEC 4.6: the user pattern survives it)
   std::vector<std::pair<int, UserPattern>> userEdits;   // setUserPattern calls between blocks, at a sample, in list order
+#if ARP_BLEND
+  std::vector<std::pair<int, std::function<void(Core&)>>> coreEdits;   // any other writer-side call (setCornerPattern ...) between blocks, at a sample, in list order
+#endif
   std::function<void(Core&)> midBlockHook;  // called before every step is evaluated (stands for a writer thread landing mid-block)
   bool keyRefs = false;                    // rewrite every input NoteOn / NoteOff ref to the id-less (port, channel, key) form
   bool countAllocs = false;                // count operator-new calls made INSIDE process() / reset()
@@ -357,6 +377,9 @@ inline Run runOnce(const Session& s, int block, bool lean = false) {
   for (int r : s.resets) cuts.push_back(r);
   for (int r : s.prepares) cuts.push_back(r);
   for (const auto& ed : s.userEdits) cuts.push_back(ed.first);
+#if ARP_BLEND
+  for (const auto& ed : s.coreEdits) cuts.push_back(ed.first);
+#endif
   for (const auto& sc : s.scaleAt) cuts.push_back(sc.first);
   cuts.erase(std::remove_if(cuts.begin(), cuts.end(), [&](int x) { return x <= 0 || x >= s.total; }), cuts.end());
   std::sort(cuts.begin(), cuts.end());
@@ -375,6 +398,9 @@ inline Run runOnce(const Session& s, int block, bool lean = false) {
     }
     if (std::find(s.prepares.begin(), s.prepares.end(), pos) != s.prepares.end() && !c.prepare(s.sr, s.maxBlock)) { std::fprintf(stderr, "harness: re-prepare refused\n"); std::abort(); }
     for (const auto& ed : s.userEdits) if (ed.first == pos) c.setUserPattern(ed.second);
+#if ARP_BLEND
+    for (const auto& ed : s.coreEdits) if (ed.first == pos) ed.second(c);
+#endif
     while (ci < cuts.size() && cuts[ci] <= pos) ++ci;
     const int n = std::min(block, (ci < cuts.size() ? cuts[ci] : s.total) - pos);
     inb.clear();

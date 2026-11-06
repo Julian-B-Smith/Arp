@@ -3,6 +3,9 @@
 #   bash tools/core_test.sh          configure + build + run every test binary
 #   bash tools/core_test.sh build    configure + build only (tools/core_params_check.py uses this)
 #   bash tools/core_test.sh copyin-table   print the file table of docs/horde-copy-in.md for the current core/ (paste it in when core/ changes on purpose)
+#   bash tools/core_test.sh blend    the same, for the core built with the compile-time flag ARP_BLEND (docs/design/morph-blend.md, D-056): a second tree (build/blend),
+#                                    the flag-on suite (tests/core/test_blend.cpp) on top of the whole existing one, the digests and goldens again (a flag-on core with
+#                                    no set must still play the committed bytes), and the copy-in files built with the flag. The flag defaults OFF, so the plain run is the shipped core.
 # Besides the suite and the copy-in list it checks the benchmark stream digest (M3b, D-030: the shipped core's output over the benchmark's scenarios,
 # against tests/core/stream_digest_bench.txt); the suite's own digest check (tests/core/stream_digest.txt) runs inside arp_tests. Regenerate both with
 # tools/core_digest.sh, and only for a change that is meant to move the output.
@@ -14,10 +17,18 @@
 set -uo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+blend=0
+if [ "${1:-}" = blend ]; then blend=1; shift; fi
 build="$repo/build/core"
+cmake_flags=()
+copy_defs=()
+if [ "$blend" = 1 ]; then build="$repo/build/blend"; cmake_flags=(-DARP_BLEND=ON); copy_defs=(-DARP_BLEND=1); fi
 werror="${ARP_WERROR:-1}"
-jobs="$( (sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null) || echo 2)"
+jobs="${ARP_JOBS:-4}"   # at most 4: the machine is shared (ARP_JOBS overrides)
 
+# (A `echo "$x" | grep -q ...` under `pipefail` is a race: grep -q exits at the first match, echo's write can then hit a closed pipe, and the pipeline reads
+# FALSE although the line matched. It made a plant read "not named alone" and the copy-in audit "missing from the list" on a loaded machine, so those tests
+# use here-strings.)
 # ---- the copy-in list (M3a, D-015): docs/horde-copy-in.md names exactly the files horde copies into its tree ----
 # Rows look like:  | `core/include/arp/types.h` | <64 hex sha256> |   core/CMakeLists.txt is the one file under core/ that is NOT copied (horde brings its own build).
 sha256_of() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1; else sha256sum "$1" | cut -d' ' -f1; fi; }
@@ -36,13 +47,13 @@ copyin_audit() {
     [ "$got" = "$want" ] || { echo "FAIL  copy-in: stale hash for $path (listed ${want:0:12}..., actual ${got:0:12}...)"; bad=1; }
   done < <(copyin_rows "$doc")
   while read -r path; do
-    echo "$listed" | grep -qxF "$path" || { echo "FAIL  copy-in: $path is under core/ but missing from the list"; bad=1; }
+    grep -qxF "$path" <<<"$listed" || { echo "FAIL  copy-in: $path is under core/ but missing from the list"; bad=1; }
   done < <(cd "$repo" && find core -type f ! -name CMakeLists.txt | LC_ALL=C sort)
   return "$bad"
 }
 # copyin_build <doc> [omit-path] : copy EXACTLY the listed files (minus the omitted one) into a scratch tree and build + run the shipped-library
 # smoke from them alone. Nothing of the repo's core/ is on the include path, so a header the list forgot cannot be found by accident.
-# No defines (ARP_PLANTS must not exist in horde's build), the C++ standard library only, no extra link flags. Output goes to $copy_log.
+# No defines (ARP_PLANTS must not exist in horde's build; only the blend run adds ARP_BLEND=1), the C++ standard library only, no extra link flags. Output goes to $copy_log.
 copyin_build() {
   local doc="$1" omit="${2:-}" path want opt="-O1"
   rm -rf "$copy_dir/tree" && mkdir -p "$copy_dir/tree"
@@ -51,7 +62,7 @@ copyin_build() {
     mkdir -p "$copy_dir/tree/$(dirname "$path")" && cp "$repo/$path" "$copy_dir/tree/$path"
   done < <(copyin_rows "$doc")
   [ -n "$omit" ] && opt="-O0"
-  "$cxx" -std=c++20 $opt -Wall -Wextra -Werror -I"$copy_dir/tree/core/include" "$copy_dir/tree"/core/src/*.cpp "$repo/tests/core/shipped_smoke.cpp" -o "$copy_dir/smoke" >"$copy_log" 2>&1 || return 1
+  "$cxx" -std=c++20 $opt ${copy_defs[@]+"${copy_defs[@]}"} -Wall -Wextra -Werror -I"$copy_dir/tree/core/include" "$copy_dir/tree"/core/src/*.cpp "$repo/tests/core/shipped_smoke.cpp" -o "$copy_dir/smoke" >"$copy_log" 2>&1 || return 1
   "$copy_dir/smoke" >>"$copy_log" 2>&1
 }
 
@@ -60,7 +71,7 @@ copyin_build() {
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 
-if ! cmake -S "$repo/core" -B "$build" -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release \
+if ! cmake -S "$repo/core" -B "$build" -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release ${cmake_flags[@]+"${cmake_flags[@]}"} \
       -DARP_WERROR="$([ "$werror" = 1 ] && echo ON || echo OFF)" >"$log" 2>&1; then
   cat "$log"; echo "FAIL  core_test: cmake configure failed"; exit 1
 fi
@@ -70,7 +81,7 @@ fi
 if grep -E "warning:" "$log" >/dev/null 2>&1; then
   cat "$log"; echo "FAIL  core_test: the build printed warnings"; exit 1
 fi
-echo "PASS  core_test: built (Release, -Wall -Wextra, warnings clean)"
+echo "PASS  core_test: built (Release, -Wall -Wextra, warnings clean$([ "$blend" = 1 ] && echo ', ARP_BLEND=ON'))"
 
 # Must-fail builds (LOW-B): the core refuses to compile under -ffast-math / -ffinite-math-only, where the NaN / inf checks on
 # the host's floats could be optimised away. The control compiles the same file WITHOUT the flag and must succeed, so a
@@ -81,12 +92,15 @@ copy_dir="$(mktemp -d)"
 copy_log="$copy_dir/build.log"
 trap 'rm -rf "$log" "$guard_log" "$copy_dir"' EXIT
 guard_rc=0
-if "$cxx" -std=c++20 -I"$repo/core/include" -fsyntax-only "$repo/core/src/core.cpp" >"$guard_log" 2>&1; then
+if [ "$blend" = 1 ]; then
+  :   # the IEEE-semantics guard does not depend on the flag: the plain run proves it
+elif "$cxx" -std=c++20 -I"$repo/core/include" -fsyntax-only "$repo/core/src/core.cpp" >"$guard_log" 2>&1; then
   echo "PASS  guard control: core.cpp compiles without a math flag"
 else
   cat "$guard_log"; echo "FAIL  guard control: core.cpp does not compile even without a math flag"; guard_rc=1
 fi
 for flag in -ffast-math -ffinite-math-only; do
+  [ "$blend" = 1 ] && break
   if "$cxx" -std=c++20 $flag -I"$repo/core/include" -fsyntax-only "$repo/core/src/core.cpp" >"$guard_log" 2>&1; then
     echo "FAIL  guard: core.cpp compiled under $flag (it must be refused)"; guard_rc=1
   elif grep -q "IEEE semantics" "$guard_log"; then
@@ -157,7 +171,7 @@ golden_compare() {
       echo "FAIL  golden $id: $(echo "$d" | grep -c '^>') line(s) differ from the committed golden; first: $(echo "$d" | grep -m1 '^<' | cut -c1-150) -> $(echo "$d" | grep -m1 '^>' | cut -c1-150)"; bad=1
     fi
   done <<<"$golden_ids"
-  for id in $(ids_in "$want"); do echo "$golden_ids" | grep -qxF "$id" || { echo "FAIL  golden $id: committed, but $id is not a pattern of spec/bank/starter.json"; bad=1; }; done
+  for id in $(ids_in "$want"); do grep -qxF "$id" <<<"$golden_ids" || { echo "FAIL  golden $id: committed, but $id is not a pattern of spec/bank/starter.json"; bad=1; }; done
   return "$bad"
 }
 # with_header <dir> : the files of <dir> with a provenance line after the first, so a generated set can stand in for a committed one
@@ -170,7 +184,7 @@ while read -r id; do
   named_n=$((named_n + 1))
   rm -rf "$gwork/p" && mkdir -p "$gwork/p" && "$build/arp_goldens" --perturb "$id" "$gwork/p" >/dev/null 2>&1
   out="$(golden_compare "$gwork/ref" "$gwork/p" 2>&1)"
-  if [ "$(echo "$out" | grep -c '^FAIL')" = 1 ] && echo "$out" | grep -q "^FAIL  golden $id: "; then named_ok=$((named_ok + 1)); else named_bad="$named_bad $id"; fi
+  if [ "$(echo "$out" | grep -c '^FAIL')" = 1 ] && grep -q "^FAIL  golden $id: " <<<"$out"; then named_ok=$((named_ok + 1)); else named_bad="$named_bad $id"; fi
 done <<<"$golden_ids"
 if [ "$named_n" -gt 0 ] && [ "$named_ok" = "$named_n" ] && golden_compare "$gwork/ref" "$gwork/clean" >/dev/null; then
   echo "PASS  golden plant: one event of one pattern changed is named under that pattern alone, for each of the $named_n bank patterns (and the unperturbed run matches itself)"
@@ -188,7 +202,7 @@ for plant in edit edit-ev missing header; do
     header) grep -v '^# cut from core/' "$golden_dir/$mid.txt" >"$gwork/m/$mid.txt"; want="^FAIL  golden $mid: the header does not record" ;;
   esac
   out="$(golden_compare "$gwork/m" "$gwork/clean" 2>&1)"
-  if [ "$(echo "$out" | grep -c '^FAIL')" = 1 ] && echo "$out" | grep -q "$want"; then
+  if [ "$(echo "$out" | grep -c '^FAIL')" = 1 ] && grep -q "$want" <<<"$out"; then
     echo "PASS  golden plant ($plant): $(echo "$out" | sed 's/^FAIL  //' | cut -c1-160)"
   else
     echo "FAIL  golden plant ($plant): not named alone (got: $(echo "$out" | head -2 | tr '\n' ' ' | cut -c1-200))"; golden_rc=1
@@ -203,6 +217,15 @@ for bin in arp_goldens arp_goldens_soft; do
   fi
 done
 [ "$golden_rc" = 0 ] || rc=1
+
+# The race's exponential table is GENERATED (design morph-blend.md, section 8): the committed header must be what the generator writes. Part of the blend run.
+if [ "$blend" = 1 ]; then
+  if python3 -I "$repo/tools/gen_blend_table.py" --check >"$copy_log" 2>&1; then
+    echo "PASS  $(cat "$copy_log")"
+  else
+    cat "$copy_log"; rc=1
+  fi
+fi
 
 # The copy-in list (docs/horde-copy-in.md): the file list audited, then the listed files alone built into the shipped-library smoke.
 # Each detector is preceded by its must-fail plant (the project charter): a plant that does NOT fire is itself a FAIL.
@@ -229,7 +252,12 @@ else
   copy_rc=1
 fi
 omitted=0; omit_fail=0; omit_example=""
+# blend_e.h is read only under ARP_BLEND (blend.h includes it inside the flag), so the plain run cannot need it and the blend run checks THAT file alone
+# (every other file is needed by both, and the plain run has already omitted each of them).
+flag_gated="core/include/arp/blend_e.h"
 while read -r path want; do
+  if [ "$blend" = 0 ] && [ "$path" = "$flag_gated" ]; then continue; fi
+  if [ "$blend" = 1 ] && [ "$path" != "$flag_gated" ]; then continue; fi
   omitted=$((omitted + 1))
   if copyin_build "$copy_doc" "$path"; then
     echo "FAIL  copy-in plant: the build still succeeded without $path"; copy_rc=1
@@ -239,12 +267,12 @@ while read -r path want; do
   fi
 done < <(copyin_rows "$copy_doc")
 if [ "$omitted" -gt 0 ] && [ "$omit_fail" = "$omitted" ]; then
-  echo "PASS  copy-in plant: omitting any one of the $omitted listed files breaks the build (e.g. $omit_example)"
+  echo "PASS  copy-in plant: omitting any one of the $omitted listed files$([ "$blend" = 1 ] && echo ' needed only with ARP_BLEND') breaks the build (e.g. $omit_example)"
 else
   echo "FAIL  copy-in plant: only $omit_fail of $omitted single-file omissions broke the build"; copy_rc=1
 fi
 if copyin_build "$copy_doc"; then
-  echo "PASS  copy-in: the listed files alone (C++20, standard library only, no defines, -Wall -Wextra -Werror) build and run the shipped-library smoke: $(grep -m1 "shipped library" "$copy_log")"
+  echo "PASS  copy-in: the listed files alone (C++20, standard library only, no defines$([ "$blend" = 1 ] && echo ' but ARP_BLEND=1'), -Wall -Wextra -Werror) build and run the shipped-library smoke: $(grep -m1 "shipped library" "$copy_log")"
 else
   cat "$copy_log"; echo "FAIL  copy-in: the listed files do not build the shipped-library smoke on their own"; copy_rc=1
 fi

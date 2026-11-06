@@ -28,6 +28,9 @@
 #include "test_m2a.h"
 #include "test_m2b.h"
 #include "test_m3.h"
+#if ARP_BLEND
+#include "test_blend.h"
+#endif
 #ifndef ARP_NO_RANDOM   // tools/core_digest.sh builds the suite against cores older than D-036 (no note randomness) to regenerate the digests cut from them
 #include "test_random.h"
 #endif
@@ -1114,6 +1117,9 @@ int main(int argc, char** argv) {
   runM2aTests();
   runM2bTests();
   runM3Tests();
+#if ARP_BLEND
+  runBlendTests();   // the flag-on suite (D-056): its sessions are kept out of the committed stream digest
+#endif
 #ifndef ARP_NO_RANDOMIZE
   runRandomizeTests();   // SPEC 15 (D-044, D-048): Arp's own randomize, RZ1..RZ16; a pure function, so no session of it enters any stream digest
 #endif

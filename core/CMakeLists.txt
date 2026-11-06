@@ -18,6 +18,13 @@ else()
 endif()
 option(ARP_WERROR "Treat warnings as errors" OFF)
 option(ARP_BUILD_TESTS "Build the test suite (tests/core)" ${ARP_IS_TOP_LEVEL})
+# The stochastic pattern blend (docs/design/morph-blend.md, T-007; D-055, D-056): a compile-time flag, OFF in the shipped core. ON defines ARP_BLEND for every
+# target of this tree (the tests too: Settings and Core change layout under it, so one definition must reach every translation unit).
+# tools/core_test.sh blend configures a second tree with it ON.
+option(ARP_BLEND "Build the stochastic pattern blend (default OFF: the shipped core does not contain it)" OFF)
+if(ARP_BLEND)
+  add_compile_definitions(ARP_BLEND=1)
+endif()
 
 if(MSVC)
   set(ARP_WARN /W4)

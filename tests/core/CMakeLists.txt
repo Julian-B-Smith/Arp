@@ -8,6 +8,9 @@
 # The plant-enabled binaries compile core.cpp themselves, with ARP_PLANTS, so the shipped
 # library target never contains a fault switch.
 set(ARP_TEST_SOURCES test_core.cpp test_m1b.cpp test_m2a.cpp test_m2b.cpp test_m3.cpp test_random.cpp test_randomize.cpp test_evict.cpp test_input.cpp digest_corpus.cpp test_digest.cpp test_int128.cpp alloc_hook.cpp)
+if(ARP_BLEND)
+  list(APPEND ARP_TEST_SOURCES test_blend.cpp)   # the flag-on suite (design morph-blend.md, D-056); flag off, the file is not even compiled
+endif()
 find_package(Threads REQUIRED)   # U1 runs a real second thread against the triple buffer
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
