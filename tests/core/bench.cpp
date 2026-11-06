@@ -138,6 +138,15 @@ UserPattern tieLayer(std::uint32_t id) {
   }
   return u;
 }
+// A HEAVY layer: the base load's own one-step pattern copied to all 16 steps, only the velocity set apart per layer (70 + 4 x id), so the layers never merge and every
+// step offers one alternative per layer, while the events are exactly the base load's (velocity changes no count). busyLayer's prob < 100 and lighter ratchets play
+// fewer notes than the base, so a busy-layer run reads CHEAPER than the base and cannot bound the blend's cost (the lead's first A/B, 2026-11-05: x0.7-0.93).
+UserPattern heavyLayer(const UserPattern& base, std::uint32_t id) {
+  UserPattern u = base;
+  u.length = 16;
+  for (std::uint32_t i = 0; i < 16; ++i) { u.steps[i] = base.steps[0]; u.steps[i].vel = 70 + 4 * static_cast<int>(id); }
+  return u;
+}
 CornerLayer layerOf(const UserPattern& u, int share) { CornerLayer l; l.pattern = Pattern::User; l.user = u; l.share = share; return l; }
 std::vector<SetEntry> fourCorners() {   // the four corners at 250,000 each
   std::vector<SetEntry> v;
@@ -331,7 +340,7 @@ std::vector<Scenario> scenarios() {
         {"B++ with randomness", [loadBHeavy](Scenario& s) { loadBHeavy(s); s.st.steps = 4; s.st.stepSize = 2; s.st.velRandom = 100; s.st.gateRandom = 100; s.st.randomCurve = 100; }},
         {"the 112-key ratchet 4 chord with randomness", load112Random},
     };
-    auto addBlend = [&](const std::string& name, const Base& b, const std::function<void(Scenario::BlendCfg&)>& cfg) {
+    auto addBlend = [&](const std::string& name, const Base& b, const std::function<void(Scenario::BlendCfg&, const UserPattern&)>& cfg) {
       Scenario sc;
       sc.name = "BLEND " + name + ": " + b.name + ", vel_random = gate_random = random_curve = 100";
       sc.st = baseSettings();
@@ -339,31 +348,47 @@ std::vector<Scenario> scenarios() {
       sc.lightDigest = true;
       sc.benchOnly = why;
       Scenario::BlendCfg c;
-      cfg(c);
+      cfg(c, *sc.user);
       sc.blend = std::move(c);
       v.push_back(std::move(sc));
     };
     for (const Base& b : bases) {
-      addBlend("control, single-entry set", b, [](Scenario::BlendCfg& c) { SetEntry e; e.pattern = Pattern::User; e.corner = 0; e.weight = 1000000; c.set = {e}; });   // corner 0 = the plain user pattern setUserPattern wrote
-      addBlend("4 busy layers", b, [](Scenario::BlendCfg& c) {
+      addBlend("control, single-entry set", b, [](Scenario::BlendCfg& c, const UserPattern&) { SetEntry e; e.pattern = Pattern::User; e.corner = 0; e.weight = 1000000; c.set = {e}; });   // corner 0 = the plain user pattern setUserPattern wrote
+      addBlend("4 busy layers", b, [](Scenario::BlendCfg& c, const UserPattern&) {
         for (int k = 0; k < 4; ++k) c.corners[static_cast<std::size_t>(k)] = {layerOf(busyLayer(static_cast<std::uint32_t>(k)), 1000000)};
         c.set = fourCorners();
       });
-      addBlend("16 busy layers", b, [](Scenario::BlendCfg& c) {
+      addBlend("16 busy layers", b, [](Scenario::BlendCfg& c, const UserPattern&) {
         for (int k = 0; k < 4; ++k)
           for (int j = 0; j < 4; ++j) c.corners[static_cast<std::size_t>(k)].push_back(layerOf(busyLayer(static_cast<std::uint32_t>(4 * k + j)), 250000));
         c.set = fourCorners();
       });
-      addBlend("moving puck, 16 busy layers, weights change every block", b, [](Scenario::BlendCfg& c) {
+      addBlend("moving puck, 16 busy layers, weights change every block", b, [](Scenario::BlendCfg& c, const UserPattern&) {
         for (int k = 0; k < 4; ++k)
           for (int j = 0; j < 4; ++j) c.corners[static_cast<std::size_t>(k)].push_back(layerOf(busyLayer(static_cast<std::uint32_t>(4 * k + j)), 250000));
+        c.set = fourCorners();
+        c.puck = true;
+      });
+      // Event-matched: the base's own pattern in every layer (heavyLayer), so the difference from the base IS the blend's cost.
+      addBlend("4 heavy layers", b, [](Scenario::BlendCfg& c, const UserPattern& base) {
+        for (int k = 0; k < 4; ++k) c.corners[static_cast<std::size_t>(k)] = {layerOf(heavyLayer(base, static_cast<std::uint32_t>(k)), 1000000)};
+        c.set = fourCorners();
+      });
+      addBlend("16 heavy layers", b, [](Scenario::BlendCfg& c, const UserPattern& base) {
+        for (int k = 0; k < 4; ++k)
+          for (int j = 0; j < 4; ++j) c.corners[static_cast<std::size_t>(k)].push_back(layerOf(heavyLayer(base, static_cast<std::uint32_t>(4 * k + j)), 250000));
+        c.set = fourCorners();
+      });
+      addBlend("moving puck, 16 heavy layers, weights change every block", b, [](Scenario::BlendCfg& c, const UserPattern& base) {
+        for (int k = 0; k < 4; ++k)
+          for (int j = 0; j < 4; ++j) c.corners[static_cast<std::size_t>(k)].push_back(layerOf(heavyLayer(base, static_cast<std::uint32_t>(4 * k + j)), 250000));
         c.set = fourCorners();
         c.puck = true;
       });
     }
     // The look-ahead's peak: 16 layers, 15 of them ties only (every step an alternative of its own) and one busy layer that plays, at about 1/128 of the weight. A step plays when that layer
     // wins (about one step in 128), and its look-ahead then runs over the drawn ties, up to the cap of 63, a race over 16 layers at each: the worst step the design names (section 6).
-    addBlend("tie-heavy peak, 16 layers (15 of ties, one busy at 1/128)", bases[0], [](Scenario::BlendCfg& c) {
+    addBlend("tie-heavy peak, 16 layers (15 of ties, one busy at 1/128)", bases[0], [](Scenario::BlendCfg& c, const UserPattern&) {
       c.corners[0] = {layerOf(busyLayer(100, 100), 31250), layerOf(tieLayer(1), 322916), layerOf(tieLayer(2), 322917), layerOf(tieLayer(3), 322917)};
       for (int k = 1; k < 4; ++k)
         for (int j = 0; j < 4; ++j) c.corners[static_cast<std::size_t>(k)].push_back(layerOf(tieLayer(static_cast<std::uint32_t>(4 * k + j)), 250000));
