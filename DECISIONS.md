@@ -1519,3 +1519,20 @@ A critic of D-055's amendment found that per-group flips make new states reachab
 two figures, not measured. Measured, with its record: 2,887 B for one busy pattern, 3,431 B with every field written
 out. D-055's "the go or no-go is the human's" comes from horde's ROADMAP, B610.
 
+
+## D-057 — Optional per-key randomize bounds: what a bound means (RATIFIED by poll, 2026-11-05)
+
+horde asked for optional per-key bounds, clamped to the legal range (seq 14, Q2). Each answer as recommended:
+- **Which keys:** the nine ranged numbers, the keys with a band: `step_time_us`, `steps`, `gate`, `swing`,
+  `vel_fixed`, `vel_random`, `gate_random`, `random_curve`, `repeats`. Step sizes, chord shifts, the root and
+  the rate take none.
+- **A bound replaces the built-in band,** clamped to the legal range, so a profile may widen as well as narrow.
+- **Home stays allowed** when it lies outside the bound: chaos 0 and the keep test return it, so §15.9 holds.
+  A bound limits where a new draw lands.
+- **The bell's width is unchanged;** the bound only removes candidates.
+- **`steps` above 3:** a bound may reach the legal 8. A newly drawn 4–8 gets a size fitted to the span bound,
+  like 1–3; home's or the current value above 3 keeps its own shape, as today.
+
+**The lead's defaults, stated, not polled:** a reversed bound is swapped; `repeats`' bound has a floor of 1,
+since 0 means "never stops". The design: `docs/design/randomize-bounds.md`. SPEC §15 is amended only after a
+critic, by the human's gate.
