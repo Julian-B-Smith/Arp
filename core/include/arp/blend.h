@@ -6,6 +6,8 @@
 // a share in millionths; at a step every layer offers its own step, identical offers merge, and one is drawn with a chance equal to its summed share.
 #pragma once
 
+#include "arp/types.h"   // first: it gives ARP_BLEND its default
+
 #if ARP_BLEND
 
 #include <array>

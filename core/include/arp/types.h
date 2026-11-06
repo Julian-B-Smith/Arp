@@ -7,6 +7,13 @@
 
 #include "arp/int128.h"
 
+// The pattern blend is a compile-time flag (docs/design/morph-blend.md). Settings and Core change layout under it, so ARP_BLEND must be defined the SAME in every
+// translation unit that includes an arp/ header. This is the one default every header sees (types.h comes first everywhere); defined to 0 here, `#if ARP_BLEND` never
+// reads an undefined macro.
+#ifndef ARP_BLEND
+#define ARP_BLEND 0
+#endif
+
 namespace arp {
 
 inline constexpr int kRowCount = 22;   // SPEC 7 rows T1..T21 (index 0 unused)

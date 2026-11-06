@@ -544,7 +544,7 @@ void Core::edge() {
   // would be re-latched at once, the count still being spent).
   if (refN_ > 0 || ARP_PLANT(edgeResetsCountWhileEmpty) || ARP_PLANT(edgeRevivesWhileEmpty)) repeatSteps_ = 0;
 #if ARP_BLEND
-  if (refN_ > 0 || ARP_PLANT(edgeResetsCountWhileEmpty) || ARP_PLANT(edgeRevivesWhileEmpty)) cHigh_ = 0;   // design 4.6: the repeat high-water mark clears wherever the count resets
+  if (refN_ > 0 || ARP_PLANT(edgeResetsCountWhileEmpty) || ARP_PLANT(edgeRevivesWhileEmpty)) { if (!ARP_PLANT(blendKeepsHighWaterAtEdge)) cHigh_ = 0; }   // design 4.6: the repeat high-water mark clears wherever the count resets
 #endif
   if (refN_ > 0 || ARP_PLANT(edgeRevivesWhileEmpty)) exhausted_ = false;
   active_.rate = S_.rate;   // SPEC-GAP: the rate is adopted immediately at an edge (13.8)
@@ -1181,7 +1181,7 @@ void Core::noteOn(const Event& e, std::int32_t s) {
 #if ARP_BLEND
     // Design 4.4 and 4.6: the same revive clears the tie hold and the repeat high-water mark. A gesture start always adds a key (the only way a press is not
     // one is a latched key, which a start under replace has already dropped), so this one site is "gesture start" and "key-adding revive" both.
-    cHigh_ = 0;
+    if (!ARP_PLANT(blendKeepsHighWaterAtRevive)) cHigh_ = 0;
     if (!ARP_PLANT(holdKeepsRevive)) holdOn_ = false;
 #endif
   }
@@ -1535,7 +1535,7 @@ void Core::evalStep(std::int64_t kAbs, std::int32_t so) {
   int altsSeen = 1;   // the most alternatives any step of this note's span offered (design 4.4: what arms the hold)
   if (multi) {
     d0 = drawAt(0);
-    altsSeen = d0.alts;
+    altsSeen = ARP_PLANT(blendHoldTiedOnly) ? 1 : d0.alts;
     pSize = 1;
     pUnit = d0.unit;
   }
@@ -1576,7 +1576,9 @@ void Core::evalStep(std::int64_t kAbs, std::int32_t so) {
   }
   if (a.repeats > 0 && (e > 0 || (hasLastC_ && !ARP_PLANT(repeatsPauseWhileEmpty))) && !ARP_PLANT(repeatsNeverStop) && (!exhausted_ || ARP_PLANT(morphRevives))) {
 #if ARP_BLEND
-    const bool spent = repeatSteps_ >= a.repeats * (multi ? std::max(cHigh_, lastC_) : lastC_);   // one layer counts exactly as today
+    // D-054: the count never shrinks until the next gesture. cHigh_ only builds while a blend plays, so a gesture that never blended counts exactly as today,
+    // and one that blended keeps its mark when the set collapses to one layer. (Plant blendHighWaterOnlyMulti: the mark is tested only while two or more layers play.)
+    const bool spent = repeatSteps_ >= a.repeats * ((multi || !ARP_PLANT(blendHighWaterOnlyMulti)) ? std::max(cHigh_, lastC_) : lastC_);
 #else
     const bool spent = repeatSteps_ >= a.repeats * lastC_;
 #endif
@@ -1603,7 +1605,7 @@ void Core::evalStep(std::int64_t kAbs, std::int32_t so) {
   // Design 4.4: while a hold lasts every step is a tie, whatever is drawn (the note that looked ahead promised its tail to the end of the span); it still
   // reads the drawn alternative for prob and trig. A tie outside a hold is a rest, as it always was.
   bool held = false;
-  if (holdOn_) {
+  if (holdOn_ && (multi || !ARP_PLANT(blendHoldIgnoredOnSingle))) {
     if (kAbs <= holdUntilK_) held = true;
     else holdOn_ = false;
   }
@@ -1769,7 +1771,7 @@ void Core::evalStep(std::int64_t kAbs, std::int32_t so) {
         const std::int64_t x = kAbs + t, sp = onTick(x + 1) - onTick(x);
         tailOn = onTick(x);
 #if ARP_BLEND
-        tail0 = std::max<std::int64_t>(1, fdiv(sp * gate * (multi ? tailGate : steps[mod(j + t, plen)].gate), 10000));
+        tail0 = std::max<std::int64_t>(1, fdiv(sp * gate * (multi ? (ARP_PLANT(blendTailGateOwn) ? st.gate : tailGate) : steps[mod(j + t, plen)].gate), 10000));
 #else
         tail0 = std::max<std::int64_t>(1, fdiv(sp * gate * steps[mod(j + t, plen)].gate, 10000));
 #endif
@@ -1964,7 +1966,7 @@ void Core::resolveBlend() {
     addEntry(a.pattern, 0, kShareOne);
   }
   // canonical order: a stable insertion sort by fold (equal folds keep the order they were stacked in)
-  for (int i = 1; i < m; ++i) {
+  for (int i = 1; i < m && !ARP_PLANT(blendNoSort); ++i) {
     const RLayer r = L[i];
     const std::int64_t pr = prod[i];
     int j = i;
@@ -1976,7 +1978,7 @@ void Core::resolveBlend() {
   int w = 0;
   for (int i = 0; i < m; ++i) {
     int into = -1;
-    for (int q = w - 1; q >= 0 && L[q].fold == L[i].fold && into < 0; --q) {
+    for (int q = w - 1; !ARP_PLANT(blendNoMerge) && q >= 0 && L[q].fold == L[i].fold && into < 0; --q) {
       bool same = L[q].len == L[i].len && L[q].stepSize == L[i].stepSize && L[q].unit == L[i].unit;
       for (int x = 0; same && x < L[i].len; ++x) same = L[q].steps[x] == L[i].steps[x];
       if (same) into = q;
@@ -1991,6 +1993,7 @@ void Core::resolveBlend() {
   m = w;
   std::int32_t share[kMaxBlendLayers];
   roundShares(prod, m, total, share);
+  if (ARP_PLANT(blendFloorShares)) for (int i = 0; i < m; ++i) share[i] = static_cast<std::int32_t>(prod[i] * kShareOne / total);   // plant: no largest remainder
   w = 0;
   for (int i = 0; i < m; ++i) {
     std::int32_t sh = share[i];

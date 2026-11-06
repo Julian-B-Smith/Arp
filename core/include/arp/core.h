@@ -173,6 +173,15 @@ struct Plants {
   bool holdKeepsArpOff = false;      // design 4.4: switching the arp off leaves the hold armed
   bool holdKeepsPanic = false;       // design 4.4: a Panic leaves the hold armed
   bool holdKeepsReset = false;       // design 4.4: reset() / prepare() leave the hold armed
+  bool blendHighWaterOnlyMulti = false; // design 4.6, D-054: the repeat high-water mark is tested only while two or more layers play (the count shrinks when the blend collapses)
+  bool blendNoSort = false;          // choice 2: layers are not put in canonical order (the order of entries then reaches the rounding, and identical layers need not be adjacent)
+  bool blendNoMerge = false;         // design 4.1: identical layers are never merged (one alternative would then still count as a blend)
+  bool blendFloorShares = false;     // design 4.1: shares are floored, with no largest remainder (they no longer sum to 1,000,000)
+  bool blendKeepsHighWaterAtRevive = false; // design 4.6: a gesture start / key-adding press leaves the repeat high-water mark
+  bool blendKeepsHighWaterAtEdge = false;   // design 4.6: a transport edge leaves the repeat high-water mark
+  bool blendTailGateOwn = false;     // design 4.4: a tied note's tail gate is taken from the note's own step, not the drawn step at the end of the span
+  bool blendHoldTiedOnly = false;    // design 4.4: only the tied steps' alternatives arm the hold, not "it or any counted step"
+  bool blendHoldIgnoredOnSingle = false; // choice 5: an armed hold is ignored once the set collapses to one layer
 #endif
 };
 #endif
@@ -225,6 +234,12 @@ class Core {
   void setCornerPattern(int corner, std::span<const CornerLayer> layers);
   // A diagnostic for tests: the absolute step the tie hold lasts to (design 4.4), or kNoTick when none is armed. Audio thread (between process() calls) only.
   std::int64_t blendHoldUntil() const { return holdOn_ ? holdUntilK_ : kNoTick; }
+  // A diagnostic for tests: the layers the operator left (in canonical order) and their shares in millionths, as of the last resolve (an evaluated step after the
+  // set changed). Returns how many layers there are; writes at most `cap`. Audio thread only.
+  int blendLayerShares(std::int32_t* out, int cap) const {
+    for (int i = 0; i < res_.n && i < cap; ++i) out[i] = res_.layer[static_cast<std::size_t>(i)].share;
+    return res_.n;
+  }
 #endif
   std::size_t soundingCount() const { return static_cast<std::size_t>(soundN_); }
   std::uint32_t epoch() const { return epoch_; }   // SPEC 2.4: free-clock epoch, mixed into every draw

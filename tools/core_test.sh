@@ -20,7 +20,7 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 blend=0
 if [ "${1:-}" = blend ]; then blend=1; shift; fi
 build="$repo/build/core"
-cmake_flags=()
+cmake_flags=(-DARP_BLEND=OFF)   # explicit: a stale cache from a blend configure must never let the shipped-core gate test the flag-on build
 copy_defs=()
 if [ "$blend" = 1 ]; then build="$repo/build/blend"; cmake_flags=(-DARP_BLEND=ON); copy_defs=(-DARP_BLEND=1); fi
 werror="${ARP_WERROR:-1}"

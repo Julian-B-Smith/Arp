@@ -10,6 +10,9 @@
 //   B6  repeats never shrink within a gesture as the set changes
 //   B7  N1 (one terminal per note) and G1 (blocks of 1 / 7 / 64 / 512 / 4096 give one stream) under a blend with changing sets and corner writes
 //   B8  A1: no allocation inside process() while sets change
+//   B9  the operator (design 4.1): identical layers merge, layers sit in canonical order, shares round once by largest remainder and sum to exactly 1,000,000
+//   B10 the tie hold's arming and its tail gate, and the epoch in the draw (design 4.4, 4.2)
+// NOT covered here (listed in traces/2026-11-05-blend-cpu-flag.md): lane isolation, a save of a save, section 4.3's weak form, G4 and D1 under a blend.
 // None of these sessions enters the committed stream digest (the digest log is switched off for the suite): they did not exist when it was cut, and the
 // harness fingerprint does not know the set.
 //
@@ -174,8 +177,113 @@ void testSavedEqualsLive() {
   const int badP = liveSavedMismatches({"blendKeyByCorner"}, &dv, &ev);
   plant(badP > 0, "B2 catches a race keyed by corner instead of content: " + std::to_string(badP) + " of " + std::to_string(liveCases().size()) + " cases differ");
   const int bad = liveSavedMismatches({}, &dv, &ev);
-  check(bad == 0, "B2: " + std::to_string(liveCases().size()) + " cases at awkward weights, through the real state machine with ties, prob < 100, ratchets and repeats = 5: identical stream hashes (events and step records)");
+  check(bad == 0, "B2: " + std::to_string(liveCases().size()) + " cases, every corner a SINGLE plain layer and the weights summing exactly (so only a corner-identity fault can show), through the real state machine with ties, prob < 100, ratchets and repeats = 5: identical stream hashes (events and step records)");
   check(dv >= 2 && ev >= 60, "B2: the cases really blend (at least " + std::to_string(dv) + " distinct velocities and " + std::to_string(ev) + " events in the quietest), so equality is not an empty stream's");
+}
+
+// MULTI-layer corners that SHARE a layer, at non-terminating weights (333,334 / 666,666): corner 0 = A 60 % + B 40 %, corner 1 = A 25 % + C 75 %. The saved corner holds
+// A, B and C at the shares the operator's own rounding gives (roundShares on the exact products), listed in a DIFFERENT order. A is the layer with the highest fold,
+// so the stacking order A B A C is never the canonical one.
+struct Roles { UserPattern A, B, C; };
+Roles sharedRoles() {
+  std::array<UserPattern, 3> v = {kL1, kL2, kL3};
+  const auto fold = [](const UserPattern& u) { return makeBody(u.length, u.stepSize, u.stepUnit, u.steps).fold; };
+  std::sort(v.begin(), v.end(), [&](const UserPattern& a, const UserPattern& b) { return fold(a) > fold(b); });
+  return {v[0], v[1], v[2]};
+}
+constexpr int kW0 = 333334, kW1 = 666666;
+void sharedShares(std::int32_t out[3]) {   // A, B, C
+  const std::int64_t prod[3] = {static_cast<std::int64_t>(kW0) * 600000 + static_cast<std::int64_t>(kW1) * 250000, static_cast<std::int64_t>(kW0) * 400000, static_cast<std::int64_t>(kW1) * 750000};
+  roundShares(prod, 3, prod[0] + prod[1] + prod[2], out);
+}
+Session sharedSession(const Plant& pl, bool saved) {
+  const Roles r = sharedRoles();
+  Session s;
+  s.sr = 8000; s.total = 60000; s.plants = pl;
+  s.base.rate = Rate::R1_16; s.base.gate = 70; s.base.seed = 4242; s.base.repeats = 5;
+  s.ins = {K(0, "a", 60), K(0, "b", 64), K(0, "c", 67)};
+  if (saved) {
+    std::int32_t sh[3];
+    sharedShares(sh);
+    s.coreEdits.push_back({0, corner(3, {CL(r.C, sh[2]), CL(r.A, sh[0]), CL(r.B, sh[1])})});
+    setSet(s.base, {E(Pattern::User, 3, kShareOne)});
+  } else {
+    s.coreEdits.push_back({0, corner(0, {CL(r.A, 600000), CL(r.B, 400000)})});
+    s.coreEdits.push_back({0, corner(1, {CL(r.A, 250000), CL(r.C, 750000)})});
+    setSet(s.base, {E(Pattern::User, 0, kW0), E(Pattern::User, 1, kW1)});
+  }
+  return s;
+}
+void testSharedLayers() {
+  std::puts("B2b: saved equals live with multi-layer corners that share a layer");
+  const Run pl = runOnce(sharedSession({"blendKeyByCorner"}, false), 64), ps = runOnce(sharedSession({"blendKeyByCorner"}, true), 64);
+  plant(pl.digestStream != ps.digestStream, "B2b catches a race keyed by corner when the corners are multi-layer and share a layer");
+  const Run live = runOnce(sharedSession({}, false), 64), saved = runOnce(sharedSession({}, true), 64);
+  check(live.digestStream == saved.digestStream && live.nEvents > 60, "B2b: two 2-layer corners sharing layer A at 333,334 / 666,666, against ONE corner of A, B, C at the operator's rounded shares in another order: identical stream hashes (" + std::to_string(live.nEvents) + " events). The stream is blind to a 1 ppm rounding fault: B9 checks the shares themselves");
+}
+
+// ====================================================================== B9: the operator, as its resolved layers
+// Read from the core (blendLayerShares) after the first evaluated step. The same sets as B2b: the layers of the two corners are A B A C, the products non-terminating, and the
+// canonical order is ascending fold, so the answer is C, B, A with shares 499,999 / 133,334 / 366,667 (known answers: floors give 499,999 / 133,333 / 366,666 and leave 2 over,
+// which go to the largest remainders .9 (A) and .6 (B); C's .5 stays).
+struct OpOut { int n = 0; std::int32_t sh[8] = {}; };
+OpOut opShares(Session s) {
+  OpOut o;
+  s.total = 3000;
+  s.probe = [&o](int, int, const Core& c) { o.n = c.blendLayerShares(o.sh, 8); };
+  runOnce(s, 64);
+  return o;
+}
+void testOperator() {
+  std::puts("B9: the operator (design 4.1)");
+  const auto good = [](const OpOut& o) { return o.n == 3 && o.sh[0] == 499999 && o.sh[1] == 133334 && o.sh[2] == 366667; };
+  const auto show = [](const OpOut& o) { std::string t = std::to_string(o.n) + " layers:"; for (int i = 0; i < o.n && i < 8; ++i) t += " " + std::to_string(o.sh[i]); return t; };
+  for (const char* name : {"blendNoMerge", "blendNoSort", "blendFloorShares"}) {
+    const OpOut o = opShares(sharedSession({name}, false));
+    plant(!good(o), std::string("B9 catches ") + name + ": " + show(o));
+  }
+  const OpOut live = opShares(sharedSession({}, false));
+  check(good(live), "B9: A B A C merge to three layers in canonical order, rounded once by largest remainder: " + show(live));
+  // identical layers: two corners holding the SAME pattern, 50 / 50, are one layer (no draw, byte-identical to the one entry)
+  const auto twin = [](const Plant& pl, bool two) {
+    Session s;
+    s.sr = 8000; s.total = 3000; s.plants = pl;
+    s.base.rate = Rate::R1_16; s.base.seed = 7;
+    s.ins = {K(0, "a", 60)};
+    s.coreEdits.push_back({0, corner(0, {CL(kL1, kShareOne)})});
+    s.coreEdits.push_back({0, corner(1, {CL(kL1, kShareOne)})});
+    if (two) setSet(s.base, {E(Pattern::User, 0, 500000), E(Pattern::User, 1, 500000)});
+    else setSet(s.base, {E(Pattern::User, 0, kShareOne)});
+    return s;
+  };
+  const OpOut tp = opShares(twin({"blendNoMerge"}, true)), t2 = opShares(twin({}, true)), t1 = opShares(twin({}, false));
+  plant(tp.n == 2, "B9 catches identical layers never merged: " + show(tp));
+  check(t2.n == 1 && t2.sh[0] == kShareOne && t1.n == 1 && runOnce(twin({}, true), 64).digestStream == runOnce(twin({}, false), 64).digestStream,
+        "B9: two corners holding the same pattern at 50 / 50 are ONE layer (" + show(t2) + "), and play exactly what the one entry plays");
+}
+
+// ====================================================================== B10b: the epoch in the draw (design 4.2: lane 5 draws on the epoch like every lane)
+// Transport stopped: the free clock restarts at every gesture and its epoch goes up, so the same step numbers draw differently the second time. Two gestures, 20 steps each, two
+// layers differing only in velocity: the velocities must differ between the gestures (they would be identical were the epoch left out of the draw).
+void testEpoch() {
+  std::puts("B10: the epoch reaches the race");
+  const auto gestures = [](const Plant& pl) {
+    Session s;
+    s.sr = 8000; s.total = 52000; s.plants = pl;
+    s.host = std::make_shared<SimHost>(8000, 120, 0, false);
+    s.base.rate = Rate::R1_16; s.base.gate = 50; s.base.seed = 11;
+    s.coreEdits.push_back({0, corner(0, {CL(U({S(true, false, 100)}), kShareOne)})});
+    s.coreEdits.push_back({0, corner(1, {CL(U({S(true, false, 50)}), kShareOne)})});
+    setSet(s.base, {E(Pattern::User, 0, 500000), E(Pattern::User, 1, 500000)});
+    s.ins = {K(0, "a", 60), O(19500, "a"), K(30000, "b", 60), O(49500, "b")};
+    const Run r = runOnce(s, 64);
+    std::vector<int> g1, g2;
+    for (const Rec& e : onsOf(r)) (e.a < 25000 ? g1 : g2).push_back(e.vel);
+    return std::make_pair(g1, g2);
+  };
+  const auto mut = gestures({"drawIgnoresEpoch"}), clean = gestures({});
+  plant(mut.first.size() >= 15 && mut.first == mut.second, "B10 catches a race that leaves the epoch out: both gestures draw the same " + std::to_string(mut.first.size()) + " velocities");
+  check(clean.first.size() >= 15 && clean.second.size() >= 15 && clean.first != clean.second, "B10: the second free-clock gesture (epoch 2) draws differently from the first (epoch 1) over " + std::to_string(clean.first.size()) + " steps each");
 }
 
 // ====================================================================== B3: weight 0 never wins
@@ -238,7 +346,7 @@ void testZeroWeight() {
 // ====================================================================== B4: chance at the extremes
 // Two one-step patterns that differ only in velocity (100 and 50), one held key, 1/64 notes: each step offers both and the velocity says which won.
 // The EXACT odds come from the table itself (all 4096 x 4096 pairs of bins, the same tie rule), so the count has a stated tolerance of five sigma around
-// them, not around w / (wA + wB), which the table quantises (about 20 % off at 1,000 / 999,000). The run is seeded, so the count is exact: it is pinned too.
+// them, not around w / (wA + wB), which the table quantises (the exact odds at 1,000 / 999,000 are 0.000997, not 0.001: 0.26 % off). The run is seeded, so the count is exact: it is pinned too.
 double raceOdds(std::uint32_t keyA, std::uint32_t keyB, std::uint64_t wA, std::uint64_t wB) {   // P(A wins)
   std::uint64_t wins = 0;
   for (int i = 0; i < 4096; ++i)
@@ -300,13 +408,13 @@ void testChance() {
 const UserPattern kHoldP = U({S(), S(true, true)});
 const UserPattern kHoldQ = U({S(), S(true, false, 50)});
 constexpr std::int64_t kNoHold = kNoTick;
-Session holdSession(const Plant& pl, std::uint32_t seed, int total) {
+Session holdSession(const Plant& pl, std::uint32_t seed, int total, const UserPattern& P = kHoldP, const UserPattern& Q = kHoldQ, int wP = 900000) {
   Session s;
   s.sr = 8000; s.total = total; s.plants = pl;
   s.base.rate = Rate::R1_16; s.base.gate = 80; s.base.seed = seed;
-  setSet(s.base, {E(Pattern::User, 0, 900000), E(Pattern::User, 1, 100000)});   // S1: P-heavy
-  s.coreEdits.push_back({0, corner(0, {CL(kHoldP, kShareOne)})});
-  s.coreEdits.push_back({0, corner(1, {CL(kHoldQ, kShareOne)})});
+  setSet(s.base, {E(Pattern::User, 0, wP), E(Pattern::User, 1, kShareOne - wP)});   // S1: P-heavy
+  s.coreEdits.push_back({0, corner(0, {CL(P, kShareOne)})});
+  s.coreEdits.push_back({0, corner(1, {CL(Q, kShareOne)})});
   s.ins = {K(0, "a", 60)};
   return s;
 }
@@ -406,6 +514,47 @@ void testHold() {
     plant(at(tb, 4000) == 5 && !anyNoteAt(rb, 5000) && at(tb, 5000) == 5, "B5 catches a hold left armed by the bar anchor: the new bar's first step is held silent (still " + std::to_string(at(tb, 5000)) + ")");
     check(at(ta, 4000) == 5 && anyNoteAt(ra, 5000) && at(ta, 5000) != 5, "B5: armed to step 5 on the last step of bar 0 (read " + std::to_string(at(ta, 4000)) + "), cleared by the bar anchor: bar 1's first step plays");
   }
+  // an armed hold outlives the set collapsing to ONE layer: the note's promise was made by the blend (choice 5); Q alone would play step 1
+  {
+    Session a = holdSession({}, seed, 1400), b = holdSession({"blendHoldIgnoredOnSingle"}, seed, 1400);
+    const auto toQAlone = [](Settings& st) { setSet(st, {E(Pattern::User, 1, kShareOne)}); };
+    a.cfg.push_back(C(500, toQAlone));
+    b.cfg.push_back(C(500, toQAlone));
+    Run ra, rb;
+    const auto ta = holdTrace(a, &ra);
+    holdTrace(b, &rb);
+    plant(at(ta, 0) == 1 && anyNoteAt(rb, 1000), "B5 catches a hold dropped when the set collapses to one layer: Q alone then plays step 1 over the note's tail");
+    check(at(ta, 0) == 1 && !anyNoteAt(ra, 1000), "B5: the armed hold outlives the set collapsing to one layer: Q alone plays NO note on step 1");
+  }
+  // the hold is armed by "it or any counted step" (design 4.4): here the note's own step offers two alternatives (velocity 100 or 50) and the one tied step after it
+  // offers one (a tie in both layers), so ONLY the note's own step can arm it
+  {
+    const UserPattern p = U({S(true, false, 100), S(true, true)}), q = U({S(true, false, 50), S(true, true)});
+    const auto armedAt0 = [&](const Plant& pl) { return at(holdTrace(holdSession(pl, 1, 400, p, q, 500000)), 0); };
+    const std::int64_t clean = armedAt0({}), mut = armedAt0({"blendHoldTiedOnly"});
+    plant(mut == kNoHold, "B5 catches a hold armed only by the tied steps' alternatives, not the note's own step (it reads " + std::to_string(mut) + ")");
+    check(clean == 1, "B5: the note's own step arms the hold when only it offered a choice (blendHoldUntil() = " + std::to_string(clean) + ")");
+  }
+  // the tail gate comes from the DRAWN step at kAbs + t: P's tied step has gate 50, Q's step 1 is a note, the note's own step has gate 100
+  {
+    const UserPattern p = U({S(true, false, 100, 100), S(true, true, 100, 50)});
+    std::uint32_t tseed = 0;
+    for (std::uint32_t sd = 1; sd < 400 && tseed == 0; ++sd)
+      if (at(holdTrace(holdSession({}, sd, 1400, p, kHoldQ)), 0) == 1) tseed = sd;
+    check(tseed != 0, "B5: a seed exists where step 0 looks ahead over P's tied step (seed " + std::to_string(tseed) + ")");
+    if (tseed != 0) {
+      const auto offAt = [&](const Plant& pl) {   // the sample of the first note's NoteOff
+        Run r;
+        holdTrace(holdSession(pl, tseed, 2500, p, kHoldQ), &r);   // past the plant's later off, or the final reset() would take it at the end
+        for (const Rec& e : r.evs) if (e.t == EventType::NoteOff) return e.a;
+        return std::int64_t{-1};
+      };
+      // the tail: on tick 3840 of step 1, gate 80 % of a 3840-tick step times the drawn step's gate 50 % = 1536 ticks, ending at tick 5376 = sample 1400 (with the note's own 100 %: 1800)
+      const std::int64_t clean = offAt({}), mut = offAt({"blendTailGateOwn"});
+      plant(mut != 1400, "B5 catches a tail gate read from the note's own step: the off lands at sample " + std::to_string(mut));
+      check(clean == 1400, "B5: a tied note's tail uses the DRAWN tied step's gate: its off lands at sample " + std::to_string(clean));
+    }
+  }
 }
 
 // ====================================================================== B6: repeats never shrink within a gesture
@@ -425,10 +574,30 @@ Session repeatsSession(const Plant& pl, int which) {
   if (which == 0) {
     setSet(s.base, {E(Pattern::User, 0, 500000), E(Pattern::User, 1, 500000)});
     s.cfg.push_back(C(7500, [](Settings& st) { setSet(st, {E(Pattern::User, 1, 500000), E(Pattern::User, 2, 500000)}); }));   // adopted at step 8
-  } else {
+  } else if (which == 1) {
     setSet(s.base, {E(Pattern::User, 1, kShareOne)});   // R2 alone
+  } else {   // 2: Q4 + R2 (C = 12), then ONE layer (R2, C = 6) at step 8; 3 and 4: Q4 + R2, then R2 + R2' at step 7, then the gesture ends (3) / the transport jumps (4) at 8500
+    setSet(s.base, {E(Pattern::User, 0, 500000), E(Pattern::User, 1, 500000)});
+    if (which == 2) {
+      s.cfg.push_back(C(7500, [](Settings& st) { setSet(st, {E(Pattern::User, 1, kShareOne)}); }));
+    } else {
+      s.cfg.push_back(C(6500, [](Settings& st) { setSet(st, {E(Pattern::User, 1, 500000), E(Pattern::User, 2, 500000)}); }));
+      if (which == 3) {
+        s.ins.push_back(O(8500, "a")); s.ins.push_back(O(8500, "b")); s.ins.push_back(O(8500, "c"));
+        s.ins.push_back(K(8600, "a2", 60)); s.ins.push_back(K(8600, "b2", 64)); s.ins.push_back(K(8600, "c2", 67));
+      } else {
+        auto host = std::make_shared<SimHost>(s.sr, s.bpm);
+        host->set(8500, std::nullopt, 10.01);
+        s.host = host;
+      }
+    }
   }
   return s;
+}
+int notesFrom(const Run& r, std::int64_t from) {
+  int n = 0;
+  for (const Rec& e : onsOf(r)) n += e.a >= from;
+  return n;
 }
 void testRepeats() {
   std::puts("B6: repeats never shrink within a gesture as the set changes (design 4.6)");
@@ -438,6 +607,20 @@ void testRepeats() {
   check(notes == 24, "B6: Q4 + R2 (C = 12) then R2 + R2' (C = 6) at step 8, repeats = 2: " + std::to_string(notes) + " notes (the mark holds the threshold at 2 x 12 = 24)");
   const int single = notesOf(runOnce(repeatsSession({}, 1), 64));
   check(single == 12, "B6: one pattern counts exactly as today: R2 alone, repeats = 2, three keys: " + std::to_string(single) + " notes (2 x 6)");
+  // D-054: "the count never shrinks until the next gesture": the mark outlives the blend collapsing to ONE layer
+  const int collapsedPlant = notesOf(runOnce(repeatsSession({"blendHighWaterOnlyMulti"}, 2), 64));
+  plant(collapsedPlant != 24, "B6 catches a mark tested only while two layers play: Q4 + R2 collapsing to R2 alone stops after " + std::to_string(collapsedPlant) + " notes instead of 24");
+  const int collapsed = notesOf(runOnce(repeatsSession({}, 2), 64));
+  check(collapsed == 24, "B6: Q4 + R2 (C = 12) collapsing to R2 alone (C = 6) at step 8, repeats = 2: " + std::to_string(collapsed) + " notes (the mark still holds 2 x 12 = 24)");
+  // ... and it clears wherever the repeat count resets: a gesture start, a transport edge
+  for (int which : {3, 4}) {
+    const char* plantName = which == 3 ? "blendKeepsHighWaterAtRevive" : "blendKeepsHighWaterAtEdge";
+    const char* what = which == 3 ? "a gesture start (all keys let go at 8500, pressed again at 8600)" : "a transport edge (a seek at 8500)";
+    const int from = which == 3 ? 8600 : 8500;
+    const int mut = notesFrom(runOnce(repeatsSession({plantName}, which), 64), from), clean = notesFrom(runOnce(repeatsSession({}, which), 64), from);
+    plant(mut != 12, std::string("B6 catches a mark that survives ") + what + ": " + std::to_string(mut) + " notes after it instead of 12");
+    check(clean == 12, std::string("B6: the mark clears at ") + what + ": R2 + R2' (C = 6) then play 2 x 6 = " + std::to_string(clean) + " notes");
+  }
 }
 
 // ====================================================================== B7: N1 and G1 under a blend with changing sets
@@ -516,12 +699,15 @@ void runBlendTests() {
   std::printf("the pattern blend (ARP_BLEND), sizeof(Core) = %zu B, sizeof(Settings) = %zu B\n", sizeof(Core), sizeof(Settings));
   testSingleEntry();
   testSavedEqualsLive();
+  testSharedLayers();
+  testOperator();
   testZeroWeight();
   testChance();
   testHold();
   testRepeats();
   testN1G1();
   testAlloc();
+  testEpoch();
   std::printf("the pattern blend: %d checks (plants included)\n", tally().pass + tally().fail - before);
   digestLog().enabled = wasEnabled;
 }

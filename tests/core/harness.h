@@ -137,6 +137,11 @@ inline bool setPlant(P& p, const std::string& name) {
         {"holdKeepsBarAnchor", &Plants::holdKeepsBarAnchor},     {"holdKeepsRateSwitch", &Plants::holdKeepsRateSwitch},
         {"holdKeepsRestartAdopt", &Plants::holdKeepsRestartAdopt}, {"holdKeepsArpOff", &Plants::holdKeepsArpOff},
         {"holdKeepsPanic", &Plants::holdKeepsPanic},             {"holdKeepsReset", &Plants::holdKeepsReset},
+        {"blendHighWaterOnlyMulti", &Plants::blendHighWaterOnlyMulti}, {"blendNoSort", &Plants::blendNoSort},
+        {"blendNoMerge", &Plants::blendNoMerge},                 {"blendFloorShares", &Plants::blendFloorShares},
+        {"blendKeepsHighWaterAtRevive", &Plants::blendKeepsHighWaterAtRevive}, {"blendKeepsHighWaterAtEdge", &Plants::blendKeepsHighWaterAtEdge},
+        {"blendTailGateOwn", &Plants::blendTailGateOwn},         {"blendHoldTiedOnly", &Plants::blendHoldTiedOnly},
+        {"blendHoldIgnoredOnSingle", &Plants::blendHoldIgnoredOnSingle},
     };
     for (const BlendEntry& e : blendTable)
       if (name == e.name) { p.*(e.flag) = true; return true; }
