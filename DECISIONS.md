@@ -1536,3 +1536,16 @@ horde asked for optional per-key bounds, clamped to the legal range (seq 14, Q2)
 **The lead's defaults, stated, not polled:** a reversed bound is swapped; `repeats`' bound has a floor of 1,
 since 0 means "never stops". The design: `docs/design/randomize-bounds.md`. SPEC §15 is amended only after a
 critic, by the human's gate.
+
+## D-058 — Randomize bounds: the critic's four questions (RATIFIED by poll, 2026-11-05)
+
+A critic of the design's first revision found D-057's answer on `steps` cannot be carried out: the smallest
+step sizes are 5 semitones and 3 degrees, so 5 or more passes always break the two-octave span bound, and the
+size pick would find nothing. Each answer as recommended:
+- **`steps` stops where a size fits:** a newly drawn count reaches at most the largest count some size still
+  fits (4 with today's tables, derived from the data); with a small locked size, as far as the span allows
+  (8 with +3). This amends D-057's "may reach 8". The tables are unchanged, so every existing result stands.
+- **A drawn count never freezes:** a count is the player's own shape only above the highest count a bound
+  could have drawn fresh; with no bound that is "above 3", as today.
+- **Must change stays inside the bound;** home outside it returns only through chaos 0 and the keep test.
+- **A bound never turns repeats to "never stop"** (0); that value returns only as home's.
