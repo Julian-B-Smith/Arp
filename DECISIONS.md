@@ -1549,3 +1549,10 @@ size pick would find nothing. Each answer as recommended:
   could have drawn fresh; with no bound that is "above 3", as today.
 - **Must change stays inside the bound;** home outside it returns only through chaos 0 and the keep test.
 - **A bound never turns repeats to "never stop"** (0); that value returns only as home's.
+
+## D-059 — Randomize bounds: the three protected changes approved (RATIFIED by poll, 2026-11-05)
+
+The design passed a critic's re-review (ACCEPT WITH FIXES, fixes applied, revision 2). The human approved all
+three protected changes it needs: SPEC §15 amended and re-pinned; `Request` gains `bounds`, a public interface
+that horde's copy-in and the lab's `arpRandomize` take too; the lab smoke's randomize cases extended to bounds
+(`/2`). Each adds checks and weakens none. Built after the blend's CPU measurement, so the machine stays quiet.
