@@ -47,7 +47,7 @@ equal to the built-in band is byte-identical too.
 |---|---|---|---|
 | `gate`, `swing`, `vel_fixed`, `vel_random`, `gate_random`, `random_curve` | as `randomize.json` | `params.json`'s range | `bellRange` with the bound as its band |
 | `step_time_us` | 40,000–1,000,000 µs | 10,000–2,000,000 µs | ladder rungs inside the bound; home off the ladder keeps §15.5's nearest-rung rule |
-| `repeats` | 1–8 | 1–16 | the admitted set is `{cur} ∪ [max(cur + 1, lo) … hi] ∪ {home, if home is 0 or above cur}`. A bound never draws 0 ("never stops", D-058): `lo` is read as at least 1, which has no effect, since every new draw is above `cur ≥ 1`. Must change: the nearest count in `[max(cur + 1, lo) … hi]` or `[lo … cur − 1]`'s admitted members, inside the bound only |
+| `repeats` | 1–8 | 1–16 | the admitted set is `{cur} ∪ [max(cur + 1, lo) … hi] ∪ {home, if home is 0 or above cur}`. A bound never draws 0 ("never stops", D-058): `lo` is read as at least 1, which has no effect, since every new draw is above `cur ≥ 1`. Must change: the lowest count in `[max(cur + 1, lo) … hi]` (the only admitted moves inside the bound, since counts go up and home is a move only inside the bound); none there, not movable |
 | `steps` | 0–3 | 0–8, limited as §4 | §4 |
 
 ## 4. `steps` (D-057 answer 5, as amended by D-058)
