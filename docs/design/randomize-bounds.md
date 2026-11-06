@@ -5,7 +5,7 @@
 > Q2: "please add the optional per-key bounds, clamped to the legal range"; their ADR-318 ruling 2
 > has a randomization profile hold "each parameter's home and bounds").
 >
-> **Status: DRAFT, revision 2.** Revision 1 drew a REWORK from a critic (2026-11-05): its `steps` rule left no
+> **Status: DRAFT, revision 2, ACCEPT WITH FIXES on re-review, fixes applied.** Revision 1 drew a REWORK from a critic (2026-11-05): its `steps` rule left no
 > step size to pick for 5–8 passes. The human ruled the four questions that raised (D-058). SPEC §15 is not
 > yet amended; `spec/` is pinned, so the amendment and its re-pin are the human's gate, as is `Request`'s new
 > field (a public interface, also horde's copy-in, B578/B586, and the lab's `arpRandomize`).
@@ -14,8 +14,10 @@
 
 A randomization profile can give any of nine numeric settings its own range. That range stands in
 for Arp's built-in band (`spec/randomize.json` `keys[].band`) on that click. With no bound given,
-`randomize` is byte-identical to today's for every input (RZ1's digest is unchanged), and a bound
-equal to the built-in band is byte-identical too.
+`randomize` is byte-identical to today's for every input (RZ1's digest is unchanged). **An unset bound
+is not a bound equal to the band:** with no bound, every rule is today's, must change included. A bound equal
+to the band is byte-identical too, with one exception D-058 makes on purpose: `repeats`' must-change move can
+no longer reach a home outside the bound (0, or above 8).
 
 ## 2. The rules
 
@@ -26,8 +28,7 @@ equal to the built-in band is byte-identical too.
   reversed pair is swapped (the lead's default). A bound wholly outside the range collapses to one end
   (gate 300–400 is 200–200).
 - **A bound limits where a NEW value lands (D-057, D-058).** Two values may still appear outside it:
-  - **home**, the bell's centre, through chaos 0 and the keep test (§15.4, §15.5), so §15.9 holds with any
-    bounds. It is added as one extra candidate, not by stretching the range (`bellRange`,
+  - **home**, as the bell's centre candidate at any chaos (§15.5), so §15.9 holds with any bounds. It is added as one extra candidate, not by stretching the range (`bellRange`,
     `core/src/randomize.cpp:178`);
   - **`cur`'s own value,** where §15.6 and §15.7 admit it today (`repeats`, and `steps` under a locked size),
     because keeping a value is not a new draw.
@@ -56,7 +57,9 @@ equal to the built-in band is byte-identical too.
 (`randomize.json` `intervals.transposition`), and the span bound is 24 semitones or 14 degrees. So a newly
 drawn count fits a size only up to **`maxFit` = 4**: 4 × 5 = 20 and 4 × 3 = 12 fit, while 5 × 5 = 25 and
 5 × 3 = 15 do not. `maxFit` is derived from the data (the largest `v` for which every lit unit's table holds
-a size with `|v × size|` within the bound), never hard-coded, so it follows the tables if they change.
+a size with `|v × size|` within the bound, over **both** units' tables, since the unit in use can be one that is
+not lit: home's degrees kept while quantize is off, or `cur`'s pinned by a lock), never hard-coded, so it
+follows the tables if they change.
 
 **The rules:**
 - **A newly drawn count** may reach `min(hi, maxFit)` with `step_size` unlocked. With `step_size` locked,
@@ -67,18 +70,19 @@ a size with `|v × size|` within the bound), never hard-coded, so it follows the
   the highest count a bound could have drawn fresh, and it is home's or `cur`'s value. Only then does it keep
   its source's size and unit, as a `steps` above 3 does today. With no bound, `E` = 3: unchanged. A drawn 4
   is therefore never frozen: on the next click it is an ordinary count with its size redrawn.
-- **Must change** moves `steps` among the admitted counts inside the bound and up to `E`, never into an own
-  shape, as today it never moves into a count above 3.
+- **Must change** moves `steps` among the admitted counts inside the bound that are not own shapes, as today it
+  never moves into a count above 3. With `step_size` locked nothing is an own shape (the lock pins size and
+  unit), so the span rule is the only cap: a locked +3 with `cur.steps` 5 may move to 6.
 
 **The code sites** (`core/src/randomize.cpp`, `kBandSteps[1]` today, so `E` with no bound):
 
 | line | today | with bounds |
 |---|---|---|
-| :342 | loop over the band 0..3 | loop over `[lo … hi]`, admitting `v ≤ min(hi, maxFit)` (size unlocked) or the locked-size span rule |
-| :350 | the span filter applies when `steps ≤ 3` | when `steps ≤ E` |
+| :342 | loop over the band 0..3 | loop over `[lo … hi]`, admitting `v ≤ min(hi, maxFit)` (size unlocked) or the locked-size span rule. The `maxFit` clause is the loop's only; :343's `ok(hs)` for home stays exactly as today, or home's own 5–8 drops out and RZ1 moves |
+| :350 | the span filter applies when `steps ≤ 3` | when `steps ≤ E`; once :390's own-shape return has run it always applies, so `E` need not reach `sizeWeights` |
 | :386 | own shape when `steps > 3` | when `steps > E` |
-| :409 | `homeOk`: own shape or home's span fits | the same with `E` |
-| :727 | must change's set is the counts ≤ 3 | the admitted counts in the bound, ≤ `E` |
+| :409 | `homeOk`: own shape or home's span fits | the same with `E` (in practice the span check alone, after :390) |
+| :727 | must change's set is the counts ≤ 3 | the admitted counts in the bound that are not own shapes (with `step_size` locked: the span rule only) |
 | :732 | forced size when the new count's span breaks | unchanged (now reachable up to `E`) |
 | :743 | no size or unit move for `cur.steps > 3` | `> E` |
 
@@ -94,18 +98,31 @@ the dumped known answers (`tests/core/randomize_cases.json`) gain cases with bou
 ## 6. Checks, each with a must-fail plant
 
 1. **No bounds, byte-identical:** RZ1's digest unchanged (plant: an unset bound read as the legal range).
-2. **A bound equal to the band, byte-identical,** for all nine keys over RZ1's inputs (plant: the bound's
-   top read one short).
-3. **Inside:** every result is inside the bound, or home, or `cur`'s value where §2 admits it (plant: the
-   bound ignored for one key).
-4. **Clamp and swap:** reversed and out-of-range bounds draw only legal values (plant: no clamp).
-5. **Chaos 0** returns the centre with any bounds (plant: the centre dropped when outside the bound).
+2. **A bound equal to the band, byte-identical,** for all nine keys over RZ1's inputs, except `repeats`'
+   must-change move to a home outside the band (§1), which a targeted case pins (plant: the bound's top read
+   one short).
+3. **Inside:** every result is inside the bound, or home, or `cur`'s value where §2 admits it, over bounds
+   narrower than the band for every key (plant: the bound ignored for one key).
+4. **Clamp and swap:** out-of-range bounds draw only legal values (plant: no clamp, with the test bound within
+   about 256 values of the range, since `Cands::add` has no bounds check, `core/src/randomize.cpp:163`); a
+   reversed bound gives the same result as its swapped twin (plant: no swap).
+5. **Chaos 0** returns home with any bounds, on every key (plant: the centre clamped into the bound, the
+   natural mistake; "centre dropped" would be blind on seven keys, since `bell()` returns the centre at
+   chaos 0 before reading the candidates, :138).
 6. **Other keys:** a bound on a non-boundable key changes nothing (plant: `rate` reads its bound).
 7. **`steps`:** under every bound and lock, no empty pick (`emptyPicks` = 0, RZ3's assertion) and every
    span within the bound (plant: `maxFit` taken as 8, which RZ3's empty pick then catches).
-8. **No freeze:** a drawn 4 under a 0–4 bound has its size redrawn on a later click (plant: `E` held at 3).
-9. **Must change stays inside** the bound, and reports `nothingToDraw` when nothing inside moves (plant:
-   home admitted as a must-change move).
+8. **No freeze:** over N clicks under a 0–4 bound where the result's `steps` = 4 = `cur.steps` and
+   `home.steps` ≠ 4, at least one size differs from `cur`'s (plant: `E` held at 3, so the size always equals
+   `cur`'s).
+9. **Must change stays inside** the bound, reports `nothingToDraw` when nothing inside moves, and moves a
+   locked-small-size `steps` inside the bound (plant: home admitted as a must-change move).
 10. **The sweeps** RZ3 (validity, no empty pick), RZ7 (amount nesting) and RZ11 (must change) run over
-    random bounds too, and a second pinned digest covers results with bounds (plant: the RZ1-style
-    carried-stream plant, re-used).
+    random bounds too, with coverage counters each required above 0: a bound excluding a band value, a bound
+    widening past the band, `steps` drawn at 4, a `repeats` must change limited by a bound (plant: bounds
+    generated with `set` false, which zeroes the counters). A second pinned digest covers results with bounds.
+
+**Gate edits this needs (human gate, they add checks and weaken none):** the lab smoke's
+`arp-randomize-cases/1` check (`tools/lab_smoke.mjs:73`) moves to `/2` for cases with bounds;
+`tools/core_params_check.py` keeps checking the cases file is current; the lab plant anchors that move once
+the lab's port takes the bound stay unique.
