@@ -468,18 +468,21 @@ std::vector<Scenario> buildPresetScenarios(const std::vector<arp_test::LoadedPre
     std::snprintf(id, sizeof id, "preset-%02d-%s", n++, p.id.c_str());
     Scenario s = make(id, ("Factory preset: " + p.id).c_str(),
         "The preset, loaded from its file through the core's own parameter API, over the one shared phrase: a held C minor seventh chord "
-        "(C, E flat, G, B flat) for two bars, the chord struck again and held for one bar, a pause, then two notes (C and G) for one bar. "
-        "Listen for what the preset is for, and for anything that sounds wrong or tuneless in it. The settings listed are what it changes from the defaults.");
+        "(C, E flat, G, B flat), pressed out of order (G, C, B flat, E flat) so the playing order is heard, for two bars; the chord struck "
+        "again in the same order and held for one bar; a pause; then two notes (C and G) for one bar. "
+        "Listen for what the preset is for, and for anything that sounds wrong or tuneless in it. The settings listed are what it changes from the defaults, "
+        "except the module switch (`enabled`), which every preset but Init turns on and which is not listed. "
+        "In Init the arp is off: the quiet sine is the held keys passed around it, not a sound to judge.");
     s.s0 = p.settings;
     s.scale0 = Scale{0, kMinor};
     s.extra.push_back("Horde's scale: C natural minor");
     s.extra.push_back("presets/factory/" + p.id + ".json");
     if (!p.settings.enabled) {
       s.direct = true;   // Init has the arp OFF (D-063): horde routes the input around it, so the held keys are what is heard
-      s.extra.push_back("The arp is off in this preset: the quiet sine is the held keys, passed around the arp");
+      s.extra.push_back("The arp is off in this preset: the quiet sine is the held keys, passed around the arp. It is not a sound to judge");
     }
-    s.hold(0, 7.75, {48, 51, 55, 58});
-    s.hold(8, 12, {48, 51, 55, 58});
+    s.hold(0, 7.75, {55, 48, 58, 51});   // G3 C3 Bb3 Eb3: out of order (D-064), so `played` differs from `up`
+    s.hold(8, 12, {55, 48, 58, 51});
     s.hold(14, 18, {48, 55});
     s.label(0, "chord, two bars");
     s.label(8, "chord struck again");
@@ -899,7 +902,7 @@ std::string manifestEntry(const Scenario& sc, const Result& r) {
   o += "      \"duration\": " + sec(r.frames) + ",\n";
   o += "      \"wav\": " + jstr(sc.id + ".wav") + ",\n";
   o += "      \"mid\": " + jstr(sc.id + ".mid") + ",\n";
-  // Settings that differ from the default at any time in the run (not `enabled`: the module is on in every scenario).
+  // Settings that differ from the default at any time in the run (not `enabled`: every scenario but a preset with the module off, Init, has it on; the page says so for Init).
   o += "      \"settings\": [";
   bool first = true;
   for (std::size_t i = 0; i < r.seen.size(); ++i) {

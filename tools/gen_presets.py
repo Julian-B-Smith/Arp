@@ -232,8 +232,11 @@ def check_file(raw: bytes, spec: Spec) -> list:
     if not isinstance(names, dict):
         fail("wellformed", "names is not an object")
         names = None
-    if "blobs" in doc and not (names and names.get("pattern") == "user"):
-        fail("wellformed", "blobs present but pattern is not user (the user pattern is the only blob)")
+    if "blobs" in doc:
+        if not (names and names.get(PFX + "pattern") == "user"):
+            fail("wellformed", "blobs present but pattern is not user (the user pattern is the only blob)")
+        if not (isinstance(doc["blobs"], dict) and list(doc["blobs"]) == [PFX + "userPattern"] and isinstance(doc["blobs"][PFX + "userPattern"], str)):
+            fail("wellformed", "blobs must be exactly {%r: <the user pattern text>}" % (PFX + "userPattern"))
 
     # module_version
     if doc.get("module_version") != spec.version:
@@ -331,13 +334,29 @@ def flat_lines(files: list) -> str:
     return "\n".join(out) + "\n"
 
 
+_REBUILT = False
+
+
+def ensure_checker_fresh() -> None:
+    """Rebuild the checker once per run, so a standalone --check never runs a stale binary against new core sources
+    (a no-op build when current). A tree that was never configured is configured by core_test.sh build."""
+    global _REBUILT
+    if _REBUILT:
+        return
+    tree = ROOT / "build" / "core"
+    if (tree / "CMakeCache.txt").exists():
+        built = subprocess.run(["cmake", "--build", str(tree), "--target", "arp_preset_check", "-j4"], capture_output=True, text=True)
+    else:
+        built = subprocess.run(["bash", str(BUILD_SCRIPT), "build"], capture_output=True, text=True)
+    if built.returncode != 0 or not CHECKER.exists():
+        sys.stderr.write(built.stdout + built.stderr)
+        sys.exit("gen_presets: cannot build %s" % CHECKER)
+    _REBUILT = True
+
+
 def run_core(files: list) -> list:
     """The `core` rule: the shipped core loads every file through its own parameter API, nothing clamped or refused."""
-    if not CHECKER.exists():
-        built = subprocess.run(["bash", str(BUILD_SCRIPT), "build"], capture_output=True, text=True)
-        if built.returncode != 0 or not CHECKER.exists():
-            sys.stderr.write(built.stdout + built.stderr)
-            sys.exit("gen_presets: cannot build %s" % CHECKER)
+    ensure_checker_fresh()
     with tempfile.TemporaryDirectory() as td:
         flat = Path(td) / "presets.flat"
         flat.write_text(flat_lines(files), encoding="utf-8")
@@ -459,8 +478,8 @@ def cmd_plant() -> int:
         "keys: an enum name missing": ("keys", edit("climb.json", delete_key("names", "order"))),
         "keys: a key present twice (text)": ("keys", text("climb.json", '"arp.gate": 80,', '"arp.gate": 80,\n      "arp.gate": 80,')),
         "keys: a key in two sections": ("keys", edit("climb.json", lambda d: d["preset"]["absolute"].update({"arp.gate": 80}))),
-        "keys: an enum in absolute": ("keys", edit("climb.json", lambda d: (d["names"].pop("arp.order"), d["preset"]["absolute"].update({"arp.order": 0})))),
-        "keys: a continuous key in absolute": ("keys", edit("climb.json", lambda d: (d["preset"]["values"].pop("arp.gate"), d["preset"]["basis"].pop("arp.gate"), d["preset"]["absolute"].update({"arp.gate": 80})))),
+        "keys: an enum in absolute": ("keys", edit("climb.json", lambda d: (d["names"].pop("arp.order"), d["preset"]["absolute"].update({"arp.order": 0}))), "is in absolute"),
+        "keys: a continuous key in absolute": ("keys", edit("climb.json", lambda d: (d["preset"]["values"].pop("arp.gate"), d["preset"]["basis"].pop("arp.gate"), d["preset"]["absolute"].update({"arp.gate": 80}))), "is in absolute"),
         "keys: an unknown key": ("keys", edit("climb.json", lambda d: d["preset"]["absolute"].update({"arp.mystery": 1}))),
         "keys: a bare key in values (no arp. prefix)": ("keys", edit("climb.json", lambda d: d["preset"]["values"].update({"gate": d["preset"]["values"].pop("arp.gate")})), "prefix"),
         "keys: a bare key in names": ("keys", edit("climb.json", lambda d: d["names"].update({"order": d["names"].pop("arp.order")})), "prefix"),
@@ -469,6 +488,9 @@ def cmd_plant() -> int:
         "legal: value above its range": ("legal", edit("climb.json", lambda d: d["preset"]["values"].update({"arp.gate": 201}))),
         "legal: value below its range": ("legal", edit("climb.json", lambda d: d["preset"]["absolute"].update({"arp.step_size": -49}))),
         "legal: a float where an integer belongs": ("legal", text("climb.json", '"arp.gate": 80,', '"arp.gate": 80.0,')),
+        "legal: a JSON true for a bool": ("legal", text("climb.json", '"arp.enabled": 1,', '"arp.enabled": true,')),
+        "wellformed: names placed inside preset": ("wellformed", edit("climb.json", lambda d: (d["preset"].update({"names": d.pop("names")})))),
+        "wellformed: a blob with the wrong key": ("wellformed", edit("climb.json", lambda d: (d["names"].update({"arp.pattern": "user"}), d.update({"blobs": {"userPattern": "x"}}))), "blobs must be"),
         "legal: a bool of 2": ("legal", edit("climb.json", lambda d: d["preset"]["absolute"].update({"arp.enabled": 2}))),
         "legal: an unknown enum name": ("legal", edit("climb.json", lambda d: d["names"].update({"arp.order": "sideways"}))),
         "legal: a rate alias, not its main name": ("legal", edit("climb.json", lambda d: d["names"].update({"arp.rate": "1/16D"}))),
@@ -486,6 +508,7 @@ def cmd_plant() -> int:
         "core: a bool the core would clamp": ("core", edit("climb.json", lambda d: d["preset"]["absolute"].update({"arp.enabled": 2}))),
         "core: a key missing": ("core", edit("climb.json", delete_key("absolute", "steps"))),
         "core: a bare key (no arp. prefix)": ("core", edit("climb.json", lambda d: d["preset"]["absolute"].update({"steps": d["preset"]["absolute"].pop("arp.steps")})), "unknown key"),
+        "core: a JSON true for a bool": ("core", text("climb.json", '"arp.enabled": 1,', '"arp.enabled": true,'), "not an integer"),
         "core: a key twice": ("core", text("climb.json", '"arp.gate": 80,', '"arp.gate": 80,\n      "arp.gate": 80,')),
         "core: an enum given as a number": ("core", edit("climb.json", lambda d: (d["names"].pop("arp.order"), d["preset"]["absolute"].update({"arp.order": 0})))),
     }
@@ -504,6 +527,16 @@ def cmd_plant() -> int:
         else:
             print("GREEN plant '%s': rule [%s] did NOT fire (fired: %s)" % (label, rule, sorted({r for r, _ in fails})))
             missed.append(label)
+    # A must-PASS control: the wellformed rule must ACCEPT a correct blob (pattern user + blobs {arp.userPattern: text}), or a rule
+    # that rejects every blob would pass all the plants above. (The file then differs from the source, so `source` fires; only `wellformed` is asked.)
+    ok_doc = json.loads(base["climb.json"])
+    ok_doc["names"]["arp.pattern"] = "user"
+    ok_doc["blobs"] = {"arp.userPattern": "{}"}
+    bad = [m for r, m in check_file(canonical(ok_doc), spec) if r == "wellformed"]
+    if bad:
+        print("GREEN control: a correct user-pattern blob was REFUSED by wellformed: %s" % bad[0])
+        return 2
+    print("PASS  control: pattern=user with a correct blob is accepted by the wellformed rule")
     # The control: the untouched copy must be green, or a plant proves nothing.
     with tempfile.TemporaryDirectory() as td:
         for name, data in base.items():

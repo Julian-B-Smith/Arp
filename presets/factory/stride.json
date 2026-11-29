@@ -61,7 +61,7 @@
   },
   "names": {
     "arp.order": "stride",
-    "arp.pattern": "accent_one",
+    "arp.pattern": "octave_leap",
     "arp.rate": "1/8",
     "arp.rate_mode": "sync",
     "arp.step_unit": "semitones",

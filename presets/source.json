@@ -12,8 +12,8 @@
     {"id": "walk", "name": "Rolling Walk", "set": {"enabled": true, "order": "chord_walk", "pattern": "roll_end", "gate": 70}},
     {"id": "sparkle", "name": "Sparse Sparkle", "set": {"enabled": true, "order": "random", "pattern": "sparse_chance", "rate": "1/32", "steps": 2, "vel_random": 40, "gate": 50}},
     {"id": "pairs", "name": "Scale Pairs", "set": {"enabled": true, "order": "pairs", "rate": "1/8T", "quantize": "scale", "steps": 2, "step_size": 2, "step_unit": "degrees"}},
-    {"id": "stride", "name": "Stride Bass", "set": {"enabled": true, "order": "stride", "pattern": "accent_one", "rate": "1/8", "gate": 60, "repeats": 4}},
-    {"id": "stabs", "name": "Chord Stabs", "set": {"enabled": true, "chord_enabled": true, "chord_on3": true, "order": "chord", "pattern": "accent_one", "rate": "1/8", "gate": 40}},
+    {"id": "stride", "name": "Stride Bass", "set": {"enabled": true, "order": "stride", "pattern": "octave_leap", "rate": "1/8", "gate": 60, "repeats": 4}},
+    {"id": "stabs", "name": "Chord Stabs", "set": {"enabled": true, "chord_enabled": true, "chord_unit": "degrees", "chord_shift1": 2, "chord_shift2": 4, "chord_on3": true, "chord_shift3": 7, "quantize": "scale", "order": "chord", "pattern": "accent_one", "rate": "1/8", "gate": 40}},
     {"id": "pedal", "name": "Pedal Bar", "set": {"enabled": true, "order": "pedal_low", "pattern": "bar_trigger"}}
   ]
 }

@@ -46,11 +46,11 @@
       "arp.seed": 0,
       "arp.chord_enabled": 1,
       "arp.chord_on1": 1,
-      "arp.chord_shift1": 4,
+      "arp.chord_shift1": 2,
       "arp.chord_on2": 1,
-      "arp.chord_shift2": 7,
+      "arp.chord_shift2": 4,
       "arp.chord_on3": 1,
-      "arp.chord_shift3": 12,
+      "arp.chord_shift3": 7,
       "arp.chord_on4": 0,
       "arp.chord_shift4": 0,
       "arp.chord_on5": 0,
@@ -68,8 +68,8 @@
     "arp.latch": "off",
     "arp.vel_mode": "played",
     "arp.restart": "chord",
-    "arp.quantize": "off",
+    "arp.quantize": "scale",
     "arp.scale_source": "global",
-    "arp.chord_unit": "semitones"
+    "arp.chord_unit": "degrees"
   }
 }
