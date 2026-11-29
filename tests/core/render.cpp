@@ -7,7 +7,11 @@
 // manifest.json that lab/listen.html reads. The synth is this file's, never the core's: the core
 // emits note events only, and the voicing below exists so a human can judge them by ear.
 //
-//   arp_render <output-dir>
+//   arp_render <output-dir> [--presets <flat file>]
+//
+// With --presets (tools/gen_presets.py --flat: the files of presets/factory), one more scenario per factory preset follows the
+// listening set: the preset loaded through the SAME loader the preset gate uses (preset_load.h, the core's own parameter API), played
+// over the one shared phrase of docs/design/factory-presets.md. A preset that does not load is a failed run.
 //
 // Exit 0 only if every scenario kept the core's contracts: nothing allocated inside process() / reset() (the A1
 // hook of alloc_hook.cpp is linked in and armed around each call), every NoteOn got exactly one NoteOff, no counter
@@ -17,6 +21,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -29,6 +34,7 @@
 
 #include "alloc_hook.h"
 #include "arp/core.h"
+#include "preset_load.h"
 
 using namespace arp;
 
@@ -446,6 +452,41 @@ std::vector<Scenario> buildScenarios() {
     all.push_back(std::move(s));
   }
 
+  return all;
+}
+
+// ---------------------------------------------------------------- the factory presets over the shared phrase (D-063)
+
+// The shared phrase (docs/design/factory-presets.md, ruled D-063): a held C minor seventh chord (C3 Eb3 G3 Bb3) for two bars, a re-strike,
+// then a dyad (C3 G3) for one bar, 120 BPM in 4/4, horde's song scale C natural minor. Octaves: C4 = key 60, so C3 = key 48. The re-strike
+// is the chord released and pressed again (a new gesture), held a bar; a gap follows, then the dyad. (Lead's reading of the ruled sentence.)
+std::vector<Scenario> buildPresetScenarios(const std::vector<arp_test::LoadedPreset>& presets) {
+  std::vector<Scenario> all;
+  int n = 0;
+  for (const arp_test::LoadedPreset& p : presets) {
+    char id[96];
+    std::snprintf(id, sizeof id, "preset-%02d-%s", n++, p.id.c_str());
+    Scenario s = make(id, ("Factory preset: " + p.id).c_str(),
+        "The preset, loaded from its file through the core's own parameter API, over the one shared phrase: a held C minor seventh chord "
+        "(C, E flat, G, B flat) for two bars, the chord struck again and held for one bar, a pause, then two notes (C and G) for one bar. "
+        "Listen for what the preset is for, and for anything that sounds wrong or tuneless in it. The settings listed are what it changes from the defaults.");
+    s.s0 = p.settings;
+    s.scale0 = Scale{0, kMinor};
+    s.extra.push_back("Horde's scale: C natural minor");
+    s.extra.push_back("presets/factory/" + p.id + ".json");
+    if (!p.settings.enabled) {
+      s.direct = true;   // Init has the arp OFF (D-063): horde routes the input around it, so the held keys are what is heard
+      s.extra.push_back("The arp is off in this preset: the quiet sine is the held keys, passed around the arp");
+    }
+    s.hold(0, 7.75, {48, 51, 55, 58});
+    s.hold(8, 12, {48, 51, 55, 58});
+    s.hold(14, 18, {48, 55});
+    s.label(0, "chord, two bars");
+    s.label(8, "chord struck again");
+    s.label(14, "two notes");
+    s.lengthBeats = 19;
+    all.push_back(std::move(s));
+  }
   return all;
 }
 
@@ -920,14 +961,24 @@ std::string manifestEntry(const Scenario& sc, const Result& r) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 2) { std::puts("usage: arp_render <output-dir>"); return 2; }
+  if (argc != 2 && !(argc == 4 && std::strcmp(argv[2], "--presets") == 0)) { std::puts("usage: arp_render <output-dir> [--presets <flat file>]"); return 2; }
   if (plantsCompiledIntoLibrary()) { std::puts("FAIL  the library was built with ARP_PLANTS: not the shipped core"); return 1; }
   const std::filesystem::path out = argv[1];
   std::filesystem::create_directories(out);
 
-  const std::vector<Scenario> scenarios = buildScenarios();
-  std::vector<Result> results(scenarios.size());
+  std::vector<Scenario> scenarios = buildScenarios();
   bool ok = true;
+  if (argc == 4) {
+    std::ifstream pf(argv[3]);
+    if (!pf) { std::printf("FAIL  cannot read %s\n", argv[3]); return 1; }
+    const std::vector<arp_test::LoadedPreset> presets = arp_test::loadPresets(pf);
+    if (presets.empty()) { std::puts("FAIL  no presets in the --presets file"); ok = false; }
+    for (const auto& p : presets)
+      if (!p.error.empty()) { std::printf("FAIL  preset %s did not load: %s\n", p.id.c_str(), p.error.c_str()); ok = false; }
+    if (!ok) return 1;
+    for (Scenario& sc : buildPresetScenarios(presets)) scenarios.push_back(std::move(sc));
+  }
+  std::vector<Result> results(scenarios.size());
   for (std::size_t i = 0; i < scenarios.size(); ++i) {
     if (!run(scenarios[i], results[i])) ok = false;
     synth(scenarios[i], results[i]);

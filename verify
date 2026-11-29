@@ -191,6 +191,23 @@ manual_gate() {
   return 1
 }
 
+# The factory presets (T-007 item 3, B550; D-063, the human approved this gate): presets/factory/*.json must be exactly what tools/gen_presets.py
+# generates from presets/source.json, and each file must be well-formed horde.module-preset/1, carry the sha256 of spec/params.json, hold every key
+# once in its section, hold only legal values, have a unique origin_id, be byte-identical to its canonical re-serialisation, and load into the SHIPPED
+# core through its own parameter API (build/core/arp_preset_check) with nothing clamped or refused. Each rule is proven on a plant first (`--plant`
+# must exit 3 and print "every plant was detected"), so a blind rule reads red here, never green. Runs after core_gate, which builds the checker. ~1 s.
+preset_gate() {
+  # Success is exit 3 AND the exact line: a Python crash exits 1, so exit 1 must never read as "every plant caught".
+  python3 tools/gen_presets.py --plant >"$HARNESS_DIR/preset_plant.out" 2>&1
+  [ $? -eq 3 ] && grep -qx 'every plant was detected' "$HARNESS_DIR/preset_plant.out" ||
+    { echo "verify: presets — the plant run did not prove every rule (a plant missed, or the tool crashed):" >&2
+    grep -E 'GREEN|error|Error' "$HARNESS_DIR/preset_plant.out" | head -10 | sed 's/^/    /' >&2; return 1; }
+  python3 tools/gen_presets.py --check >"$HARNESS_DIR/presets.out" 2>&1 && return 0
+  echo "verify: factory presets RED (regenerate: python3 tools/gen_presets.py --write) — full output in $HARNESS_DIR/presets.out:" >&2
+  grep -E 'FAIL' "$HARNESS_DIR/presets.out" | head -10 | sed 's/^/    /' >&2
+  return 1
+}
+
 # CPU and memory (M3, D-029): the Release benchmark of the shipped core, REPORTED and never gated on its
 # numbers (the human's standing rule: CPU is measured, never a gate). Its exit code is the real-time
 # contract only (no allocation in process()/reset(), no NoteOff lost, the memory figure matching its
@@ -218,6 +235,7 @@ fast() {
   lab_smoke_gate    || ok=1  # Phase A: the lab twin's invariants, each proven on a plant
   core_gate         || ok=1  # M1a: the C++ core's invariant suite (both int128 paths), each proven on a plant
   manual_gate       || ok=1  # T-007: the manual page's generated table and lint, each proven on a plant
+  preset_gate       || ok=1  # T-007 item 3: the factory presets (files, canonical bytes, shipped-core load), each rule proven on a plant
   return $ok
 }
 
