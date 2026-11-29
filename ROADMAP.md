@@ -348,6 +348,7 @@ Scoped at the post-1.0 gate with the human: where the step sequencer begins
   2. **Optional per-key randomize bounds** (approved; alongside): numeric keys, clamped to the legal range, byte-identical
      with none given; SPEC §15 amended and re-pinned, with a plant.
   3. **Init and starter presets (B550):** enums by name in a `names` map, `basis` 0, drafted by the lead, judged by the
+     human by ear; then the preset goldens; then the readiness notice.
      **Acceptance (D-063, 2026-11-29):** (1) the 13 presets of `docs/design/factory-presets.md` as files in horde's
      `horde.module-preset/1` format, generated deterministically from one source by a tool; (2) a preset gate in `./verify`:
      every file well-formed, `module_version` = sha256 of `spec/params.json`, every key present once (7 in `values` with `basis` 0,
@@ -356,7 +357,6 @@ Scoped at the post-1.0 gate with the human: where the step sequencer begins
      nothing clamped or refused; each rule with a must-fail plant; (3) each preset rendered by the shipped core over the shared
      phrase onto the listening page; (4) the human's keep/change/drop by ear; (5) then the preset goldens cut (`tools/core_golden.sh`,
      a recorded decision) and the sizes sent to horde (seq 18 item 3).
-     human by ear; then the preset goldens; then the readiness notice.
 
 ## Open questions (blocking — ask the human or horde)
 
