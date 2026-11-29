@@ -1,6 +1,7 @@
 # Factory presets: the lead's draft (B550, D-051)
 
-> Lead's draft, 2026-11-29; its three open questions ruled the same day (D-063). D-051's process: the lead drafts a small set from the bank, the human hears each one rendered by the
+> Lead's draft, 2026-11-29; its three open questions ruled the same day (D-063). Corrected the same day: preset 12 used
+> `trigger_pulse`, which plays no notes, so it rendered silent; it now uses `bar_trigger`. D-051's process: the lead drafts a small set from the bank, the human hears each one rendered by the
 > shipped core on a listening page and keeps, changes or drops it, and then the preset goldens are cut. Nothing here is ratified.
 
 ## The format (horde's seq 10, amended by seq 14)
@@ -18,7 +19,7 @@ One JSON file per preset, `"format": "horde.module-preset/1"`, `module` `arp`, `
 ## The set: Init plus 12 starters
 
 Each starter turns `enabled` on and changes only what the table lists; every other key is at its `spec/params.json` default. Each one is there to show one
-thing the arp does, and together they cover every bank pattern but `bar_trigger`, 11 of the 16 order styles, transposition in both
+thing the arp does, and together they cover every bank pattern but `trigger_pulse` (which plays no notes), 11 of the 16 order styles, transposition in both
 units, the chord stage, quantize, swing, randomness, latch, repeats and the trigger lanes.
 
 | # | name | `origin_id` | what changes from the defaults | what it shows |
@@ -35,7 +36,7 @@ units, the chord stage, quantize, swing, randomness, latch, repeats and the trig
 | 9 | Scale Pairs | `arp.factory.pairs` | `order` pairs, `rate` 1/8T, `quantize` scale, `steps` 2, `step_size` +2, `step_unit` degrees | dyads, triplets, degree steps in the song scale |
 | 10 | Stride Bass | `arp.factory.stride` | `order` stride, `pattern` accent_one, `rate` 1/8, `gate` 60, `repeats` 4 | bass and chord, a pattern that stops |
 | 11 | Chord Stabs | `arp.factory.stabs` | `chord_enabled` on, `chord_on3` on (+4, +7, +12), `order` chord, `pattern` accent_one, `rate` 1/8, `gate` 40 | the chord stage |
-| 12 | Pedal Pulse | `arp.factory.pedal` | `order` pedal_low, `pattern` trigger_pulse | a pedal tone, the trigger lanes |
+| 12 | Pedal Bar | `arp.factory.pedal` | `order` pedal_low, `pattern` bar_trigger | a pedal tone, a trigger on each bar (lane 1) |
 
 Names are our own, generic and descriptive (clean-room, CLAUDE.md §Domain).
 
