@@ -23,5 +23,5 @@
   (spec/bank/starter.json), so no pedal tone is heard, only the triggers; Init renders 0 arp notes by design.
 - **Alternatives rejected:** a JSON parser in C++ (a flat line format from the Python side is smaller, and the C++ side still decides names, ranges and clamping);
   a keyed setter added to `core/` (not needed: `setParam` / `getParam` by `ParamId` is the core's own API); hard-coding "13" in a rule (the source is the list).
-- **Verify:** see the final section below.
+- **Verify:** `./verify fast` on the committed tree 82393b6, exit 0; `.harness/last-verify.json`: `{"target":"fast","exit":0,"git":"82393b6","ts":"2026-11-29T16:59:18Z","tree":"84558f1d881ae8c5eb8f6435e5b9868542a03059","tree_start":"","gates":[]}`. This trace is committed after it, so HEAD is one commit later (trace only).
 - **Open questions:** the four readings above; whether `names` should sit inside `preset` for horde's loader (seq 14 says "beside the Preset in horde's corner record").
