@@ -13,14 +13,16 @@ Keep the relative layout: `core/include` is the include root (`#include "arp/cor
 |---|---|
 | `core/include/arp/arith.h` | 702d89b13848b554a6e32392f5f48a22bbdd157e8a531270f194e0a103f37162 |
 | `core/include/arp/bank_data.h` | 87876a9f7681733500c17e65463f043b1be4f5bda8a77aff5949347c3a4b3723 |
-| `core/include/arp/core.h` | 1dc40a197e02731afb39a83e674376b099f641656dddd8e64b25b3ee0bcb2459 |
+| `core/include/arp/blend.h` | 206bfba3661e7219b9ff46167cc4ccac8809489ec0b44cd888c2434e684ec30d |
+| `core/include/arp/blend_e.h` | 8cf2a7e2230e590529f4656b5c80a6ea1d9a5c8c4e0774dabe2cdbf426b0ba15 |
+| `core/include/arp/core.h` | 674d7b7ad91966fa6ae3b331aee0ed14a398c53cb854920e5da88a4fd477c9eb |
 | `core/include/arp/draw.h` | ed9060b7d13a854f3ed09d0011a0483136df387982d16efafbe65cd2e90c8985 |
 | `core/include/arp/int128.h` | bb2c26a4cea9e04015c18957bf81a0d76b10f332ba72c86416fa41065112b433 |
 | `core/include/arp/pattern.h` | 1ad8f47861d91587aa6df2b6180d85cfc7d611fc8001769d42547cf1714e3899 |
 | `core/include/arp/randomize.h` | 350c63273c532f2e29dfc0c9861b098ca5e1401bd68764cd34015e54eeb4c120 |
 | `core/include/arp/randomize_data.h` | 295eff4629c5c8ae4b62a7bd7233b1af2170c02cb84168fe60c43bb966eb1e35 |
-| `core/include/arp/types.h` | b45f811cdc241a5bf3ab6d76d4cc9fb8b168cb195870cbfdb452afab6879133b |
-| `core/src/core.cpp` | f4bdb3409d35b0206796d46c03cbe47e13a1a4a177fa6d5246c55f2b1ada1f18 |
+| `core/include/arp/types.h` | 1c3a52a430976e6eb288bacff699a88b0f688e31031be08b23056dda8c93da4b |
+| `core/src/core.cpp` | 0963e510bf42fa3b4f551078e1372ad9b130acacd85eab7c8d5becdcac4d9368 |
 | `core/src/randomize.cpp` | 8e4f195774498d1ce2fa605e5be49bfd40199e2e49375f5a85d0bca2ffaa82c5 |
 
 - **Pinned at commit:** the commit that contains this file. horde records `git log -1 --format=%h -- core/ docs/horde-copy-in.md`
@@ -38,6 +40,7 @@ Keep the relative layout: `core/include` is the include root (`#include "arp/cor
   No third-party dependency, no thread library (the user-pattern hand-over is a lock-free `std::atomic<int>`, asserted at compile time).
 - **No defines.** In particular **`ARP_PLANTS` must NOT be defined** in horde's build: it compiles in the test-only fault switches of the suite
   (`arp::Plants`) and the shipped library must not contain them. `arp::plantsCompiledIntoLibrary()` returns `false` in a correct build.
+- **`ARP_BLEND`** (the stochastic pattern blend, `docs/design/morph-blend.md`; default off, not part of 1.0 unless it ships) changes the layout of `Settings` and `arp::Core`: if it is ever defined, it must be defined the SAME in every translation unit that includes an `arp/` header (the core, the adapter, the tests), and with it unset every header reads it as 0.
 - `ARP_FORCE_INT128_FALLBACK` is optional and only for testing: the core uses `__int128` where the compiler has it and a two-word fallback
   otherwise (MSVC), selected automatically, same results on both paths (the suite runs the whole core on each).
 - **Never `-ffast-math` / `-ffinite-math-only`**: `core.cpp` refuses to compile under them (`#error`, IEEE semantics for the host's float inputs).

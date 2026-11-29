@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "arp/arith.h"
+#include "arp/blend.h"
 #include "arp/int128.h"
 #include "arp/pattern.h"
 #include "arp/types.h"
@@ -154,6 +155,34 @@ struct Plants {
   // ---- the order inside one sample (D-039, erratum E13 option C) ----
   bool musicalOrderOnSample = false; // SPEC 1.1 / G4: E13's REJECTED option A: an off, pending on or grid step strictly before an input on its sample goes first (a chord
                                      // delivered a fraction of a sample late, as a rounding-up host does, then misses the step it was meant for)
+#if ARP_BLEND
+  // ---- the pattern blend (docs/design/morph-blend.md, T-007; D-056) ----
+  bool blendSetOffByOne = false;     // a set entry for a bank id reads the NEXT bank pattern (a single-entry set must equal `pattern`)
+  bool blendCornerIgnored = false;   // a set entry for `user` always reads corner 0 (a single-entry set must name its corner)
+  bool blendKeyByCorner = false;     // design 4.2 / D-053: the race keys each alternative by its CORNER, not its content (saved must equal live)
+  bool blendZeroWeightCounts = false; // design 4.2: a weight of 0 (and a layer whose share rounds to 0) is read as a full weight instead of being skipped
+  bool blendInvertWeight = false;    // design 4.2: the race takes the lowest E * weight, not E / weight (chances invert; 50/50 hides it)
+  bool blendDropHighWater = false;   // design 4.6: the repeat count's high-water mark is not kept (the arp can stop early as the set changes)
+  bool blendDrawFromBlock = false;   // G1: the race draws on the step's offset in its block instead of the grid (kAbs)
+  bool blendNoHold = false;          // design 4.4: the hold is never armed (a drawn alternative can break a tie's promise)
+  bool holdKeepsReanchor = false;    // design 4.4: a re-anchor (transport edge, enable, loop wrap) leaves the hold armed
+  bool holdKeepsRevive = false;      // design 4.4: a gesture start or a key-adding press leaves the hold armed
+  bool holdKeepsBarAnchor = false;   // design 4.4: the bar anchor leaves the hold armed
+  bool holdKeepsRateSwitch = false;  // design 4.4: a rate switch leaves the hold armed
+  bool holdKeepsRestartAdopt = false; // design 4.4: adopting a changed `restart` leaves the hold armed
+  bool holdKeepsArpOff = false;      // design 4.4: switching the arp off leaves the hold armed
+  bool holdKeepsPanic = false;       // design 4.4: a Panic leaves the hold armed
+  bool holdKeepsReset = false;       // design 4.4: reset() / prepare() leave the hold armed
+  bool blendHighWaterOnlyMulti = false; // design 4.6, D-054: the repeat high-water mark is tested only while two or more layers play (the count shrinks when the blend collapses)
+  bool blendNoSort = false;          // choice 2: layers are not put in canonical order (the order of entries then reaches the rounding, and identical layers need not be adjacent)
+  bool blendNoMerge = false;         // design 4.1: identical layers are never merged (one alternative would then still count as a blend)
+  bool blendFloorShares = false;     // design 4.1: shares are floored, with no largest remainder (they no longer sum to 1,000,000)
+  bool blendKeepsHighWaterAtRevive = false; // design 4.6: a gesture start / key-adding press leaves the repeat high-water mark
+  bool blendKeepsHighWaterAtEdge = false;   // design 4.6: a transport edge leaves the repeat high-water mark
+  bool blendTailGateOwn = false;     // design 4.4: a tied note's tail gate is taken from the note's own step, not the drawn step at the end of the span
+  bool blendHoldTiedOnly = false;    // design 4.4: only the tied steps' alternatives arm the hold, not "it or any counted step"
+  bool blendHoldIgnoredOnSingle = false; // choice 5: an armed hold is ignored once the set collapses to one layer
+#endif
 };
 #endif
 
@@ -196,6 +225,22 @@ class Core {
   // ONCE per call, so it applies from the first step evaluated in that block and never mid-block (T17).
   void setUserPattern(const UserPattern& p);
   UserPattern getUserPattern() const { return latest_; }   // the writer side's latest validated copy (what a preset saves)
+#if ARP_BLEND
+  // The blend's corner slots (design build notes, section 8): four corners, each a stack of up to 16 layers (a bank id or an inline user pattern, with
+  // its share in millionths). Off the audio thread, one writer at a time, through the SAME triple buffer as setUserPattern (which writes all four corners
+  // as one plain layer): one exchange, atomic across the corners. Layers with a share <= 0 are dropped, the rest rescaled so they sum to exactly 1,000,000
+  // (a no-op for a valid pattern); no layer left means one plain default pattern; a corner outside 0..3 is ignored. Applies like setUserPattern: from the
+  // first step evaluated in the next process() call.
+  void setCornerPattern(int corner, std::span<const CornerLayer> layers);
+  // A diagnostic for tests: the absolute step the tie hold lasts to (design 4.4), or kNoTick when none is armed. Audio thread (between process() calls) only.
+  std::int64_t blendHoldUntil() const { return holdOn_ ? holdUntilK_ : kNoTick; }
+  // A diagnostic for tests: the layers the operator left (in canonical order) and their shares in millionths, as of the last resolve (an evaluated step after the
+  // set changed). Returns how many layers there are; writes at most `cap`. Audio thread only.
+  int blendLayerShares(std::int32_t* out, int cap) const {
+    for (int i = 0; i < res_.n && i < cap; ++i) out[i] = res_.layer[static_cast<std::size_t>(i)].share;
+    return res_.n;
+  }
+#endif
   std::size_t soundingCount() const { return static_cast<std::size_t>(soundN_); }
   std::uint32_t epoch() const { return epoch_; }   // SPEC 2.4: free-clock epoch, mixed into every draw
 
@@ -303,6 +348,18 @@ class Core {
   void evalStep(std::int64_t kAbs, std::int32_t so);
   void dropSpilledSubnotes(std::int64_t on0);
   void activePattern(const PatternStep*& steps, std::int64_t& plen, std::int64_t& pSize, StepUnit& pUnit) const;
+#if ARP_BLEND
+  // The blend (blend.h). usesResolved(): the pattern comes from the resolved set (a set arrived, or `pattern = user`, which is corner 0); otherwise it is the
+  // bank, read exactly as without the flag. prepareBlend() resolves when dirty and says whether TWO or more layers survive the merge (the draw path); with one,
+  // activePattern() hands back that layer unpacked, so the plain path runs unchanged. Drawn: the alternative drawAlt chose, its `step` already the pitch offset.
+  struct Drawn { PatternStep s; StepUnit unit = StepUnit::Semitones; int alts = 1; };
+  bool usesResolved() const { return active_.setN > 0 || active_.pattern == Pattern::User; }
+  bool prepareBlend();
+  void resolveBlend();
+  Drawn drawAlt(std::int64_t k, std::int64_t xAbs) const;
+  std::int64_t blendCycle(int e);
+  void publishCorners();
+#endif
   std::int64_t cycleLength(const PatternStep* steps, std::int64_t plen, int e) const;
   void updateCycle();
   int heldForArp(HeldKey* out) const;
@@ -394,11 +451,34 @@ class Core {
   // the user pattern (SPEC 4.6): three slots, a writer slot w_ (writer-private), a reader slot r_ (audio-private) and the
   // published slot in mid_ (bit 2 = "fresh"). Sized at construction; prepare() and reset() never touch them.
   static constexpr int kFresh = 4;
+#if ARP_BLEND
+  std::array<CornerSet, 3> cornerSlots_{};   // the SAME triple buffer carries all four corners (design 4.7), so userSlots_ does not exist under the flag
+#else
   std::array<UserPattern, 3> userSlots_{};
+#endif
   static_assert(std::atomic<int>::is_always_lock_free, "the user-pattern hand-over must be lock-free: process() may not block");
   std::atomic<int> mid_{1};
   int w_ = 0, r_ = 2;
   UserPattern latest_{};
+#if ARP_BLEND
+  CornerSet latestCorners_{};   // the writer's latest copy of all four corners: a one-corner write carries the other three over from here
+
+  // The resolved set (blend.h): the operator's output for the set in force, rebuilt at an evaluated step after the set, `pattern` or the corner buffer changed.
+  struct Resolved {
+    int n = 0;                                  // layers after merging, shares summing to exactly kShareOne
+    std::array<RLayer, kMaxBlendLayers> layer{};   // in canonical order (by fold)
+    std::array<PatternStep, kLayerSteps> single{};   // n == 1: that layer unpacked, for the plain path
+    std::int64_t singleLen = 1, singleSize = 12;
+    StepUnit singleUnit = StepUnit::Semitones;
+  } res_;
+  std::array<std::int64_t, kMaxBlendLayers> prod_{};   // resolveBlend's scratch: each stacked layer's weight x share
+  bool blendDirty_ = true;
+  std::int64_t cycPn_ = -1, cycC_ = 0;   // blendCycle's memo: the cycle length for this order period x passes (reset when the set resolves again)
+  // The tie hold (design 4.4): a note that looked ahead past drawn ties keeps its promise until `holdUntilK_`, whatever is drawn after the set moves.
+  bool holdOn_ = false;
+  std::int64_t holdUntilK_ = 0;
+  std::int64_t cHigh_ = 0;   // design 4.6: the high-water mark of the repeat cycle length across blended steps; cleared wherever repeatSteps_ resets
+#endif
 
   // pattern
   bool hasLastEvaluated_ = false, hasAnchor_ = false;

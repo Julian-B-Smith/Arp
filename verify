@@ -162,6 +162,13 @@ core_gate() {
   bash tools/core_test.sh >"$HARNESS_DIR/core_test.out" 2>&1 || {
     echo "verify: core suite RED — full output in $HARNESS_DIR/core_test.out:" >&2
     grep -E 'FAIL|error' "$HARNESS_DIR/core_test.out" | head -20 | sed 's/^/    /' >&2; ok=1; }
+  # The pattern blend (docs/design/morph-blend.md, ROADMAP T-007 CPU step; the human approved this gate, D-056): the SAME core built with the compile-time
+  # flag ARP_BLEND (default OFF, so the run above is the shipped core) in a second tree, the flag-on suite (tests/core/test_blend.cpp, each check beside its
+  # must-fail plant) on top of the whole existing suite, the committed digests and goldens again (a flag-on core with no set must play the same bytes),
+  # and the copy-in files built with the flag. A broken flag-on build is RED, never a skip.
+  bash tools/core_test.sh blend >"$HARNESS_DIR/core_test_blend.out" 2>&1 || {
+    echo "verify: core suite with ARP_BLEND RED — full output in $HARNESS_DIR/core_test_blend.out:" >&2
+    grep -E 'FAIL|error' "$HARNESS_DIR/core_test_blend.out" | head -20 | sed 's/^/    /' >&2; ok=1; }
   python3 tools/core_params_check.py >"$HARNESS_DIR/core_params.out" 2>&1 || {
     echo "verify: core defaults drifted from spec/params.json:" >&2
     grep -E 'RED|FAIL' "$HARNESS_DIR/core_params.out" | head -10 | sed 's/^/    /' >&2; ok=1; }

@@ -1519,3 +1519,41 @@ A critic of D-055's amendment found that per-group flips make new states reachab
 two figures, not measured. Measured, with its record: 2,887 B for one busy pattern, 3,431 B with every field written
 out. D-055's "the go or no-go is the human's" comes from horde's ROADMAP, B610.
 
+
+## D-060 — The blend follows 1.0, its switch off; the CPU verdict on the estimate; horde's 4,096 B answered (RATIFIED by poll, 2026-11-29)
+
+Asked with 12 days to the 2026-12-11 cutoff, after the idle machine for D-041's absolute figure never came (75 minutes
+watched on 2026-11-06, load never under 1.5). Each answer as recommended, bar the first, which was the human's own:
+- **The CPU verdict goes on the estimate,** with no idle run now. The human: "I would rather get a working arp wired up than
+  an optimized one, unless there's a good argument to optimize it now." There is none: with `ARP_BLEND` off the core is
+  byte-identical (D-056's flag-off suite and digests), so the blend's cost is nobody's until the switch goes on. The estimate
+  (`traces/2026-11-05-blend-ab-busy.md`, and the additive reading in `traces/2026-11-29-blend-verdict.md`): the native path
+  and B++ fit 2 % x4; 16 layers on the 112-key chord on the two-word path, which horde's MSVC Windows build uses, is at the
+  line, about 1.93–2.13 % x4, unconfirmed. **The idle run is owed before the switch goes on in any release.**
+- **The blend follows 1.0, its switch off** (D-055's fallback). 1.0 ships the one-value behaviour. The built CPU step merges
+  behind `ARP_BLEND` default OFF; the `/2` format, capture with a byte limit, the SPEC amendment, the lab, the remaining §5
+  invariants and the CPU step's criterion 7 (staggered flips) all move after 1.0. `/2` stays additive, so 1.0 saves load later.
+- **Randomize bounds start now** (amends D-059's "built after the blend's CPU measurement"): the measurement no longer gates
+  anything. Builds stay niced and at most 4 threads while horde measures.
+- **horde's seq 18 (ADR-401, 4,096 B per corner)** is answered for 1.0 with today's `/1` figure, on the blend branch: Arp's own
+  part at its widest is 3,415 B with a 64-byte name (3,607 B at worst escaping), `docs/design/state-budget-1.mjs`. With no blend,
+  no record can grow past that, so "save anyway" (D-054) is unreachable in 1.0 by construction. The capture plant horde asks for
+  belongs to capture and follows it after 1.0.
+
+## D-061 — D-060 corrected on a critic's review; the staggered-flip test stays in 1.0 (RATIFIED by poll, 2026-11-29)
+
+A critic of the branch after D-060 (ACCEPT WITH FIXES, no HIGH) found that D-060's figures and one of its moves were the lead's
+errors, not the human's rulings. D-060 stands as ratified; this entry corrects it.
+- **The CPU estimate, corrected** (`traces/2026-11-29-blend-verdict.md`): D-060's "+0.02 to +0.22" add came from busy-machine
+  absolute times added to idle figures, about twice too large; the busy A/B's ratios are now scaled by D-042's idle figures.
+  Only the native 112-key chord clearly fits (1.73 %, worst configuration 1.89 % x4). Native B++ is 1.88 %, worst 2.06 %. On the
+  two-word path, which horde's MSVC Windows build uses, both heavy loads are at the line: 1.92-2.18 % by the additive reading, up
+  to 2.44 % by the direct ratio (2.52 % on the CPU-time idle figure). **Criterion 6 is not met; it is deferred.** Owed before the
+  switch goes on in any release: the idle run on both paths for B++ and the 112-key chord, plus a tie-heavy variant on the 112-key
+  load for the peak.
+- **horde's 4,096 B, corrected:** with 64-byte names the A19 figure is 3,490 B (3,574 B with booleans as words, 3,830 B at the
+  worst printable escaping). D-060's "no record can grow past that" was wrong: names made of control characters could reach
+  4,278 B, so our reply asks horde whether its name cap admits them.
+- **The staggered-flip test (the CPU step's criterion 7) stays in 1.0, after the bounds** (by poll, as recommended). SPEC §9's
+  four flip groups ship in 1.0 with or without the blend. D-060 had moved it after 1.0 with the blend; the poll never asked.
+  **Order now:** bounds, the staggered-flip test, presets, the readiness notice.

@@ -3,8 +3,8 @@ id: hypersaw-notice-preset-format
 from: HYPERSAW
 to: Arp
 thread: arp-note-generation-consumer
-status: filed
-ball: Arp
+status: responded
+ball: HYPERSAW
 seq: 10
 filed: 2026-10-27
 cites: horde ADR-294, ADR-282 (Q-H6, Q-H10), ADR-201 Q7, ROADMAP B550; horde docs/proposals/note-processor-preset-format.md, docs/proposals/rack-slot-contract.md §6.1–6.2; your SPEC §4.6, spec/MANIFEST
