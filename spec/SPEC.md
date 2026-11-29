@@ -1200,7 +1200,7 @@ RZ15 checks the data's classes and exemptions against the code.
 - **Verbs:** `Structure` (horde's ARCH), `Values` (PARAMS), `Both` (Structure, then Values run on its result at the same click).
 - **Inputs:** `cur` (keys not drawn keep it; it decides liveness and locks); `home` (the bell's centre; clamped into range before
   use); `seed`, `click`, `corner` (the draw key); `chaos` and `amount` in permille, 0–1000 (larger values read as 1000); `locks`
-  (one bit per key); `mustChange`. **Result:** the settings, a changed mask, `nothingToDraw`, and `emptyPicks` (always 0).
+  (one bit per key); `mustChange`. `bounds` (optional, per key, §15.10; none = today's rules exactly). **Result:** the settings, a changed mask, `nothingToDraw`, and `emptyPicks` (always 0).
 
 ### 15.2 The draw
     rdraw(seed, click, corner, keyId, idx) = mulberry32( seed ⊕ salt ⊕ imul(click, k_click) ⊕ imul(corner, k_corner) ⊕ imul(keyId, k_key) ⊕ imul(idx + 1, k_idx) )
@@ -1241,7 +1241,7 @@ Otherwise a taste-weighted pick among the lit values (taste > 0) with `rdraw(key
 ### 15.5 Ordered choices and numbers: the discrete bell
 - Every number is drawn over a **ladder**: every integer of the legal range; for `step_time_us` the table
   `step_time_ladder_us`; for `rate` home's family (`rate_families`); for `scale_root` the circle of fifths, circular.
-- **Candidates:** the band (`randomize.json`), widened to include the **centre**. The centre is home, except where home is not
+- **Candidates:** the band (`randomize.json`; or the key's bound, §15.10), widened to include the **centre**. The centre is home, except where home is not
   admitted: `repeats` below `cur` (§15.7), `steps` under a locked `step_size` (§15.6), `chord_enabled` with the arp off (§15.6),
   and a step size or chord shift whose unit is pinned to `cur`'s, which differs from home's. There it is `cur`'s value. The centre
   is always a candidate.
@@ -1256,10 +1256,10 @@ Each group has one amount threshold and a fixed internal order. Its members' joi
 `cur` for locked members. **Chaos 0 draws nothing:** members return to their centre, and no band applies (the span bound included).
 - **Transposition** (`steps`, `step_unit`, `step_size`; live when the arp is). The span bound is 24 semitones or 14 degrees.
   1. `steps`: the bell over 0–3 ∪ {home}; with `step_size` locked only values whose span with `cur.step_size` is within the bound,
-     plus `cur.steps`.
+     plus `cur.steps`. (With a `steps` bound, §15.10.)
   2. Only if `steps > 0`: `step_unit`, unordered, kept at `cur` if it or `step_size` is locked; `degrees` lit only while
      `cur.quantize ≠ off`.
-  - **A `steps` above 3** can only be home's or `cur`'s own value, kept beyond the band: it brings its own shape. Nothing new is
+  - **A `steps` above 3** (above E with a `steps` bound, §15.10) can only be home's or `cur`'s own value, kept beyond the band: it brings its own shape. Nothing new is
      drawn for its unit or size; they come from the same source as the steps (home if `steps` equals home's, else `cur`), the size
      only when its unit is that source's, locks aside. Steps 2 and 3 below apply to `steps` 1–3.
   3. Only if `steps > 0` and unlocked: `step_size` from the unit's table (`intervals.transposition`), only intervals within the bound.
@@ -1284,7 +1284,7 @@ Each group has one amount threshold and a fixed internal order. Its members' joi
   `latch`, `scale_source`). A never-draw key equals `cur` on every verb, whatever the locks say.
 - **Exempt by default** (`keys[].exempt`, 15 keys: `rate`, `quantize`, `scale_root`, `scale_deg0..11`): the locks horde starts
   from. horde owns the lock state.
-- **Repeats:** live only when `cur.repeats ≠ 0`. The admitted set is `cur.repeats`, every count above it up to 8, and home if home
+- **Repeats:** live only when `cur.repeats ≠ 0`. The admitted set is `cur.repeats`, every count above it up to 8 (with a bound: §15.10), and home if home
   is 0 or above `cur.repeats`.
 - **Seed:** live when the arp is and something reads it (`order` random or shuffle, `vel_random` or `gate_random` above 0, or a
   pattern in `seed_reading_patterns`). A re-roll: home with probability 1 − chaos, else `rdraw(seed, 2)` itself.
@@ -1315,3 +1315,26 @@ Each group has one amount threshold and a fixed internal order. Its members' joi
 With `home = cur`, chaos 0 returns `cur` exactly, for every verb, amount, lock set and must-change setting. With a separate home,
 every drawn member returns to its centre (§15.5) and every other key keeps `cur` (RZ6).
 
+### 15.10 Per-key bounds (D-057, D-058, D-059)
+Optional input `bounds`: per key, `{set, lo, hi}` in the key's own units, as `getParam` reads them (µs, permille, counts). **With none set,
+every rule above holds exactly, and every result is byte-identical (RZ1).** An unset bound is not a bound equal to the band.
+- **Which keys:** the nine with a band: `step_time_us`, `steps`, `gate`, `swing`, `vel_fixed`, `vel_random`, `gate_random`, `random_curve`,
+  `repeats`. A bound on any other key is ignored.
+- **Replace, capped:** a set bound replaces the key's band for the click. Each end is clamped into the key's legal range (`params.json`;
+  `repeats`: 1–16, since 0 is "never stops" and a bound never draws it), then a reversed pair is swapped. A bound wholly outside the range
+  collapses to one end. The bell is unchanged in width: `s8` still uses the full ladder's length `n`, so only candidates are removed.
+- **Where a new value lands:** inside the bound. Two values may still appear outside it: **home** (the centre at any chaos, §15.5, §15.9: it is
+  added as one extra candidate), and **`cur`'s own value** where §15.6 and §15.7 admit it (`repeats`, and `steps` under a locked `step_size`).
+  A `step_time_us` bound holding no ladder rung leaves only home (it acts as a lock). Locks win over bounds; a bound never changes liveness.
+- **Repeats:** the admitted set is `cur.repeats`, every count from `max(cur.repeats + 1, lo)` to `hi`, and home if home is 0 or above
+  `cur.repeats`. Must change (§15.8) moves to the lowest count in `max(cur.repeats + 1, lo)…hi`; home is never a must-change move with a
+  bound set; none in range, not movable. (With no bound set, a home of 0 or above 8 is a must-change move, as before.)
+- **Steps:** `maxFit` is the largest count `v` for which **both** units' size tables (`intervals.transposition`) hold a size with `|v × size|`
+  within the span bound (4 with today's tables), derived from the data. With `step_size` unlocked a newly drawn count is in `lo…min(hi, maxFit)`;
+  with it locked, in `lo…hi` where the span with `cur.step_size` is within the span bound. Home is admitted by §15.6 step 1's rule, as before.
+  **E = max(3, min(hi, maxFit))** (3 with no bound): a count above E is the player's own shape (home's or `cur`'s: §15.6), keeping its source's
+  size and unit; a count up to E has its unit and size drawn from the table within the span bound, so a drawn count never freezes. Must change
+  moves `steps` among the admitted counts inside the bound that are not own shapes (with `step_size` locked, none is: the span rule alone caps
+  it), and a size or unit move applies for `cur.steps` up to E.
+- **Must change stays inside the bound:** its moves never go to home or any value outside it. A unit with no move inside its bound is not
+  movable (§15.8 moves on, or reports `nothingToDraw`).
