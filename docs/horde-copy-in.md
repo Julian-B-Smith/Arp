@@ -3,11 +3,11 @@
 > **Origin.** Arp project, M3a dispatch of ROADMAP T-007, 2026-10-24 (base commit `ff115db` plus the M3a working tree). horde's
 > note-processor 1.0 bar says the core is copied into horde's tree at Arp's V1 by a horde PR that records Arp's commit (D-015,
 > Q-H2 ANSWERED). This file is the contract for that copy: **exactly these files, nothing else.**
-> Last verified: 2026-10-27 by `bash tools/core_test.sh` (the check described at the end; hashes re-cut for D-039, whose shipped output is unchanged). The CPU envelope below was measured on 2026-10-25 (M3c, D-032); **the quoted input limit is the idle re-measure of 2026-10-29 (D-042, "The quoted input limit" below), which supersedes the 1,300 of D-033.**
+> Last verified: 2026-11-29 by `bash tools/core_test.sh` (the check described at the end; hashes re-cut for D-065's reader and writer, whose addition leaves the shipped output unchanged: the digests and goldens were not regenerated). The CPU envelope below was measured on 2026-10-25 (M3c, D-032); **the quoted input limit is the idle re-measure of 2026-10-29 (D-042, "The quoted input limit" below), which supersedes the 1,300 of D-033.**
 
 ## What horde copies
 
-Keep the relative layout: `core/include` is the include root (`#include "arp/core.h"`). There are two translation units: `core/src/core.cpp` (the note processor) and `core/src/randomize.cpp` (Arp's own randomize, SPEC 15, called by horde's Random panel on its message thread, never by the core; added 2026-10-29, D-044, D-048).
+Keep the relative layout: `core/include` is the include root (`#include "arp/core.h"`). There are three translation units: `core/src/core.cpp` (the note processor), `core/src/randomize.cpp` (Arp's own randomize, SPEC 15, called by horde's Random panel on its message thread, never by the core; added 2026-10-29, D-044, D-048) and `core/src/user_pattern_text.cpp` (the reader and writer of the user pattern's `arp-user-pattern/1` text, `arp/user_pattern_text.h`: horde calls `arp::readUserPattern` when it loads a module preset and `arp::writeUserPattern` when it saves one, both off the audio thread, never `process`; added 2026-11-29, D-065). `core/include/arp/pattern.h` now also holds `arp::validatedUserPattern`, the one validation `Core::setUserPattern` and the reader both apply (moved out of `core.cpp`; no change of behaviour).
 
 | file | sha256 |
 |---|---|
@@ -18,12 +18,14 @@ Keep the relative layout: `core/include` is the include root (`#include "arp/cor
 | `core/include/arp/core.h` | 674d7b7ad91966fa6ae3b331aee0ed14a398c53cb854920e5da88a4fd477c9eb |
 | `core/include/arp/draw.h` | ed9060b7d13a854f3ed09d0011a0483136df387982d16efafbe65cd2e90c8985 |
 | `core/include/arp/int128.h` | bb2c26a4cea9e04015c18957bf81a0d76b10f332ba72c86416fa41065112b433 |
-| `core/include/arp/pattern.h` | 1ad8f47861d91587aa6df2b6180d85cfc7d611fc8001769d42547cf1714e3899 |
+| `core/include/arp/pattern.h` | fdde431e7ec2719df195477fda018c90278aa2b228e390467554a7ce84cf492e |
 | `core/include/arp/randomize.h` | 350c63273c532f2e29dfc0c9861b098ca5e1401bd68764cd34015e54eeb4c120 |
 | `core/include/arp/randomize_data.h` | 295eff4629c5c8ae4b62a7bd7233b1af2170c02cb84168fe60c43bb966eb1e35 |
 | `core/include/arp/types.h` | 1c3a52a430976e6eb288bacff699a88b0f688e31031be08b23056dda8c93da4b |
-| `core/src/core.cpp` | 0963e510bf42fa3b4f551078e1372ad9b130acacd85eab7c8d5becdcac4d9368 |
+| `core/include/arp/user_pattern_text.h` | 56d822bd3b4fc9705dc3de1a222544ff1ade43195d3aaadbf42e20b99c028e81 |
+| `core/src/core.cpp` | 20f5dc186ffddf6b1d4b3f368199192ab2ab9d971954bc3ecd5ea08d38091130 |
 | `core/src/randomize.cpp` | 8e4f195774498d1ce2fa605e5be49bfd40199e2e49375f5a85d0bca2ffaa82c5 |
+| `core/src/user_pattern_text.cpp` | 8b359cab81ba304801a2931db24401cc98c352f0f8df34556a875478530f9958 |
 
 - **Pinned at commit:** the commit that contains this file. horde records `git log -1 --format=%h -- core/ docs/horde-copy-in.md`
   in its copy-in PR; the sha256 column above is the authority (it is what `tools/core_test.sh` checks), the commit is the label.
@@ -36,7 +38,7 @@ Keep the relative layout: `core/include` is the include root (`#include "arp/cor
 
 ## Build notes
 
-- **C++20**, standard library only: `<algorithm> <array> <atomic> <bit> <cassert> <cmath> <cstdint> <cstring> <functional> <iterator> <numeric> <span> <tuple> <vector>` (`<cassert>` only for debug asserts; `NDEBUG` removes them; `<bit>` for `std::countr_zero`).
+- **C++20**, standard library only: `<algorithm> <array> <atomic> <bit> <cassert> <cmath> <cstdint> <cstdlib> <cstring> <functional> <iterator> <numeric> <span> <string> <string_view> <tuple> <utility> <vector>` (`<cassert>` only for debug asserts; `NDEBUG` removes them; `<bit>` for `std::countr_zero`).
   No third-party dependency, no thread library (the user-pattern hand-over is a lock-free `std::atomic<int>`, asserted at compile time).
 - **No defines.** In particular **`ARP_PLANTS` must NOT be defined** in horde's build: it compiles in the test-only fault switches of the suite
   (`arp::Plants`) and the shipped library must not contain them. `arp::plantsCompiledIntoLibrary()` returns `false` in a correct build.
@@ -53,7 +55,7 @@ Keep the relative layout: `core/include` is the include root (`#include "arp/cor
   frame is `sortSegment`'s 12 KB (`Key keys[512]`, a table of 24-byte sort keys for a run of up to 512 events at one offset). Run the audio thread on a stack of 64 KB or
   more (every ordinary audio thread has megabytes); do not call `process()` from a thread with a tiny fixed stack. Nothing allocates on it: the figures are frames, not heap.
 - **Threads:** `process()` / `reset()` on the audio thread; `prepare()` off it; `setUserPattern()` / `getUserPattern()` off the audio thread,
-  one writer at a time (SPEC 4.6).
+  one writer at a time (SPEC 4.6); `readUserPattern()` / `writeUserPattern()` allocate and are off the audio thread too (they need no core instance and no lock).
 
 ## CPU envelope
 

@@ -218,6 +218,19 @@ for bin in arp_goldens arp_goldens_soft; do
 done
 [ "$golden_rc" = 0 ] || rc=1
 
+# The user pattern's text (D-065): the committed known answers (tests/core/user_pattern_known.txt, which arp_tests reproduces with the core's reader and writer)
+# must be what the LAB's own reader and writer say today; the tool proves each of its detectors on a plant first. Node is needed (verify's lab smoke needs it
+# too), and a missing node is RED, never a skip. Plain run only: the blend run's suite compares the same file.
+if [ "$blend" = 0 ]; then
+  if ! command -v node >/dev/null 2>&1; then
+    echo "FAIL  user-pattern known answers: node not found"; rc=1
+  elif node "$repo/tools/user_pattern_known.mjs" >"$copy_log" 2>&1; then
+    sed 's/^  //' "$copy_log"
+  else
+    cat "$copy_log"; echo "FAIL  user-pattern known answers: the committed file is not what the lab says (tools/user_pattern_known.mjs)"; rc=1
+  fi
+fi
+
 # The race's exponential table is GENERATED (design morph-blend.md, section 8): the committed header must be what the generator writes. Part of the blend run.
 if [ "$blend" = 1 ]; then
   if python3 -I "$repo/tools/gen_blend_table.py" --check >"$copy_log" 2>&1; then
