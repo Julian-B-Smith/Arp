@@ -471,8 +471,14 @@ void stepsMoves(const Ctx& c, Cands& cs) {
   const Eff e = c.eff(ParamId::Steps);
   const bool sizeLocked = c.locked(ParamId::StepSize);
   const i64 own = c.ownShapeAbove();
-  for (int k = 0; k < all.n; ++k)
-    if (all.v[k] >= e.lo && all.v[k] <= e.hi && (sizeLocked || all.v[k] <= own)) cs.add(all.v[k]);
+  for (int k = 0; k < all.n; ++k) {
+    bool inBound = all.v[k] >= e.lo && all.v[k] <= e.hi, notOwn = sizeLocked || all.v[k] <= own;
+#ifdef ARP_PLANTS
+    if (c.pl.stepsMoveNoRange) inBound = true;
+    if (c.pl.stepsMoveNoOwn) notOwn = true;
+#endif
+    if (inBound && notOwn) cs.add(all.v[k]);
+  }
 }
 // The size table's weights for `steps` passes in `unit`: zero for an interval past the span bound (a steps above 3 brings its own
 // shape and is not filtered), and for `exclude` when it is given.
@@ -491,6 +497,19 @@ void sizeWeights(const Ctx& c, StepUnit unit, i64 steps, const i64* exclude, u32
     if (filter && iabs(steps * v) > spanBound(unit)) w[i] = 0;
     if (exclude && v == *exclude) w[i] = 0;
   }
+}
+// The highest `steps` a must-change move may force a size for (:732) / move the size or unit of (:743): E. The plants hold each at the literal 3.
+i64 forcedLimit(const Ctx& c) {
+#ifdef ARP_PLANTS
+  if (c.pl.forcedSizeAtThree) return D::kBandSteps[1];
+#endif
+  return c.ownShapeAbove();
+}
+i64 sizeMoveLimit(const Ctx& c) {
+#ifdef ARP_PLANTS
+  if (c.pl.sizeMoveAtThree) return D::kBandSteps[1];
+#endif
+  return c.ownShapeAbove();
 }
 bool forcedAllowed(const Ctx& c) {
 #ifdef ARP_PLANTS
@@ -860,7 +879,7 @@ bool moveUnit(Ctx& c, int u, bool arp, bool apply) {
         if (i >= 0) {
           if (apply) {
             out.steps = i;
-            if (!zL && i > 0 && i <= c.ownShapeAbove() && iabs(static_cast<i64>(i) * cur.stepSize) > spanBound(cur.stepUnit)) {
+            if (!zL && i > 0 && i <= forcedLimit(c) && iabs(static_cast<i64>(i) * cur.stepSize) > spanBound(cur.stepUnit)) {
               u32 w[8];
               sizeWeights(c, cur.stepUnit, i, nullptr, w);
               const int k = pickTaste(c, id(ParamId::StepSize), kMust, w, 8);
@@ -871,7 +890,7 @@ bool moveUnit(Ctx& c, int u, bool arp, bool apply) {
         }
       }
       if (firstMoveOnly(c)) return false;
-      if (zL || cur.steps <= 0 || cur.steps > c.ownShapeAbove()) return false;   // a steps above E is the player's own shape: its size and unit stay
+      if (zL || cur.steps <= 0 || cur.steps > sizeMoveLimit(c)) return false;   // a steps above E is the player's own shape: its size and unit stay
       {
         u32 w[8];
         const i64 ex = cur.stepSize;

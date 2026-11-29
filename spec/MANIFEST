@@ -4,7 +4,8 @@
 # merged with main's D-045 wording re-pin of SPEC.md and params.json.
 # Re-pinned 2026-11-03 for SPEC §4.9, §6, §9, §12: horde's per-key morph pick and Arp's four flip groups (the human's polls, D-055, D-056).
 # Re-pinned 2026-11-29 for SPEC §15.1, §15.5, §15.6, §15.7 and the new §15.10: optional per-key randomize bounds (the human's poll, D-057, D-058, D-059); only spec/SPEC.md's line moved.
-16390770f4e490ce4a262c821b089afc4bb4c01e4076fa06ced2627a9a1f4200  spec/SPEC.md
+# Re-pinned again 2026-11-29 for wording only in §15.10 (step_time_us bound holding no rung returns home's value; steps bound above maxFit returns home's steps): critic's L1, rules unchanged (D-059).
+0bc6d7b8b5f7b8dcf62e03dc1106ad0f4a45346f00248c089a0e524fd3797db0  spec/SPEC.md
 2274b790085b34531c68a7d94710f6bd32b7197ac700215ad2f9e54ac6d2cdfd  spec/params.json
 6925aa22be0c9100c09b4ad280e2bda911ccc39c95f911c0acbde304336f8490  spec/bank/starter.json
 b9bf451c0633355b825b7f72e98988594f29a0cca9bed175cacf53da8cc2c015  spec/randomize.json

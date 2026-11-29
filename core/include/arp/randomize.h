@@ -91,6 +91,10 @@ struct Plants {
   bool maxFitEight = false;          // RZ23: steps' maxFit is taken as 8 (the legal top) instead of derived from the tables
   bool eHeldAtThree = false;         // RZ24: a count above 3 is always the player's own shape (E stays at 3)
   bool homeIsMustChange = false;     // RZ25: repeats' must change may move to home outside the bound
+  bool stepsMoveNoRange = false;     // RZ25: must change's steps moves ignore the bound (home or cur's value outside it can be moved to)
+  bool stepsMoveNoOwn = false;       // RZ25: must change's steps moves may go to a player's-own-shape count (above E)
+  bool forcedSizeAtThree = false;    // RZ25: a must-change steps move forces a new size only up to the literal 3, not E
+  bool sizeMoveAtThree = false;      // RZ25: the must-change size and unit moves stop at cur.steps above the literal 3, not E
 };
 #endif
 

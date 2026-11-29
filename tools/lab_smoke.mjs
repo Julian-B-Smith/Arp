@@ -95,11 +95,19 @@ plant(banned(core + "\nconst t = performance.now();") && banned(core + "\nsetTim
     noBounds = edit("const band = RZ_BAND(k), i = rzId[k], bd = c.bounds[i];", "const band = RZ_BAND(k), i = rzId[k], bd = null;"),
     maxFitEight = edit("return e.set ? Math.min(e.hi, RZ_MAXFIT) : e.hi; };", "return e.set ? Math.min(e.hi, 8) : e.hi; };"),
     mustHome = edit("if ((hr === 0 || hr > cr) && (withCur || !e.set)) cs.add(hr);", "if (hr === 0 || hr > cr) cs.add(hr);"),
+    moveNoRange = edit("if (v >= e.lo && v <= e.hi && (sizeLocked || v <= own)) cs.add(v);", "if (sizeLocked || v <= own) cs.add(v);"),
+    moveNoOwn = edit("if (v >= e.lo && v <= e.hi && (sizeLocked || v <= own)) cs.add(v);", "if (v >= e.lo && v <= e.hi) cs.add(v);"),
+    forcedAtThree = edit("if (!zL && i > 0 && i <= rzOwnAbove(c) && Math.abs", "if (!zL && i > 0 && i <= 3 && Math.abs"),
+    sizeMoveAtThree = edit("cur[rzId.steps] > rzOwnAbove(c)) return false;", "cur[rzId.steps] > 3) return false;"),
     noClamp = edit("let lo = clamp(bd.lo, capLo, capHi), hi = clamp(bd.hi, capLo, capHi);", "let lo = bd.lo, hi = bd.hi;");
   plant(caseMisses(noSwap).length > 0, "known answers detect a reversed bound that is not swapped (" + caseMisses(noSwap).length + " cases differ)");
   plant(caseMisses(noBounds).length > 0, "known answers detect bounds that are ignored (" + caseMisses(noBounds).length + " cases differ)");
   plant(caseMisses(maxFitEight).length > 0, "known answers detect steps' maxFit taken as 8 (" + caseMisses(maxFitEight).length + " cases differ)");
   plant(caseMisses(mustHome).length > 0, "known answers detect home admitted as a repeats must-change move (" + caseMisses(mustHome).length + " cases differ)");
+  plant(caseMisses(moveNoRange).length > 0, "known answers detect must change's steps moves ignoring the bound (" + caseMisses(moveNoRange).length + " cases differ)");
+  plant(caseMisses(moveNoOwn).length > 0, "known answers detect a must-change steps move into a player's-own-shape count (" + caseMisses(moveNoOwn).length + " cases differ)");
+  plant(caseMisses(forcedAtThree).length > 0, "known answers detect the forced size of a must-change steps move stopping at 3 (" + caseMisses(forcedAtThree).length + " cases differ)");
+  plant(caseMisses(sizeMoveAtThree).length > 0, "known answers detect the must-change size move stopping at cur.steps 3 (" + caseMisses(sizeMoveAtThree).length + " cases differ)");
   plant(caseMisses(noClamp).length > 0, "known answers detect a bound that is not clamped into the legal range (" + caseMisses(noClamp).length + " cases differ)");
   plant(caseMisses(saltOff).length > 0, "known answers detect a draw salt off by one (" + caseMisses(saltOff).length + " cases differ)");
   plant(caseMisses(keepReversed).length > 0, "known answers detect a reversed keep test (" + caseMisses(keepReversed).length + " cases differ)");

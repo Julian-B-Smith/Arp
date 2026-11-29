@@ -1325,13 +1325,15 @@ every rule above holds exactly, and every result is byte-identical (RZ1).** An u
   collapses to one end. The bell is unchanged in width: `s8` still uses the full ladder's length `n`, so only candidates are removed.
 - **Where a new value lands:** inside the bound. Two values may still appear outside it: **home** (the centre at any chaos, §15.5, §15.9: it is
   added as one extra candidate), and **`cur`'s own value** where §15.6 and §15.7 admit it (`repeats`, and `steps` under a locked `step_size`).
-  A `step_time_us` bound holding no ladder rung leaves only home (it acts as a lock). Locks win over bounds; a bound never changes liveness.
+  A `step_time_us` bound holding no ladder rung leaves home as the only candidate, so the result is home's value (not `cur`'s: a lock keeps `cur`).
+  Locks win over bounds; a bound never changes liveness.
 - **Repeats:** the admitted set is `cur.repeats`, every count from `max(cur.repeats + 1, lo)` to `hi`, and home if home is 0 or above
   `cur.repeats`. Must change (§15.8) moves to the lowest count in `max(cur.repeats + 1, lo)…hi`; home is never a must-change move with a
   bound set; none in range, not movable. (With no bound set, a home of 0 or above 8 is a must-change move, as before.)
 - **Steps:** `maxFit` is the largest count `v` for which **both** units' size tables (`intervals.transposition`) hold a size with `|v × size|`
   within the span bound (4 with today's tables), derived from the data. With `step_size` unlocked a newly drawn count is in `lo…min(hi, maxFit)`;
   with it locked, in `lo…hi` where the span with `cur.step_size` is within the span bound. Home is admitted by §15.6 step 1's rule, as before.
+  With `step_size` unlocked and `lo` above `min(hi, maxFit)`, no count is a candidate: nothing new is drawn and the result is home's `steps`.
   **E = max(3, min(hi, maxFit))** (3 with no bound): a count above E is the player's own shape (home's or `cur`'s: §15.6), keeping its source's
   size and unit; a count up to E has its unit and size drawn from the table within the span bound, so a drawn count never freezes. Must change
   moves `steps` among the admitted counts inside the bound that are not own shapes (with `step_size` locked, none is: the span rule alone caps

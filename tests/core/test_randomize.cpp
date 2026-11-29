@@ -712,13 +712,15 @@ int rz18Violations(const Plants& pl) {
     Case c = makeCase(r);
     Request plain = c.rq, banded = c.rq;
     banded.plants = pl;
-    for (const BKey& k : kBKeys) banded.bounds.set(k.p, k.bandLo, k.bandHi);
-    const Result a = randomize(c.cur, c.home, plain), b = randomize(c.cur, c.home, banded);
-    const std::int64_t hr = g(clampedHome(c.home), P::Repeats);
     // The one stated difference (design section 1): with must change due and repeats counting, a home outside the band (0, or above 8) is a
-    // must-change move with no bound and none with the band as a bound, so repeats may move differently AND a different unit may be the one
-    // that moves. Those cases are compared by the targeted case below instead.
-    if (c.rq.mustChange && c.cur.repeats != 0 && (hr == 0 || hr > 8)) continue;
+    // must-change move with no bound and none with the band as a bound; a different unit may then be the one that moves. In exactly those
+    // cases repeats is left unset (the other eight keys still carry their band as bound, and must still match byte for byte); the
+    // repeats move itself is pinned by the targeted case below. Every other case carries all nine bounds.
+    const std::int64_t hr = g(clampedHome(c.home), P::Repeats);
+    const bool exception = c.rq.mustChange && c.cur.repeats != 0 && (hr == 0 || hr > 8);
+    for (const BKey& k : kBKeys)
+      if (!(exception && k.p == P::Repeats)) banded.bounds.set(k.p, k.bandLo, k.bandHi);
+    const Result a = randomize(c.cur, c.home, plain), b = randomize(c.cur, c.home, banded);
     if (!sameSettings(a.settings, b.settings) || a.changed != b.changed || a.nothingToDraw != b.nothingToDraw) ++bad;
   }
   return bad;
@@ -744,7 +746,7 @@ void testRZ18() {
   std::puts("RZ18: a bound equal to the band");
   Plants a; a.boundTopShort = true;
   plant(rz18Violations(a) > 0, "RZ18 detects a bound's top read one short");
-  check(rz18Violations(Plants{}) == 0, "RZ18: over 10,000 of RZ1's inputs a bound equal to the band, set on all nine keys, changes nothing (repeats' must change to a home outside the band excepted)");
+  check(rz18Violations(Plants{}) == 0, "RZ18: over 10,000 of RZ1's inputs a bound equal to the band on all nine keys changes nothing, byte for byte (where repeats' stated must-change exception can reach, repeats is left unset and the other eight keys still carry their band)");
   const Rz18Repeats t = rz18Repeats();
   check(t.unsetToHome > 0 && t.boundedToHome == 0 && t.boundedMoved == t.n, "RZ18: the targeted case: repeats' must change with home 0 reaches 0 with no bound (" + std::to_string(t.unsetToHome) + " of " + std::to_string(t.n) + "), never with the bound 1..8, which moves up to 4 every time");
 }
@@ -1012,6 +1014,69 @@ Rz25 rz25(const Plants& pl) {
   }
   return o;
 }
+// The `steps` half of must change under a bound (design section 4; the cases are also dumped for the lab, see stepsMustCase). Four settings, each
+// with only the transposition group unlocked, amount 0 (nothing is drawn, so must change fires), home and bound as stated:
+//   a: cur 1, home 3, bound 0..1: steps stays in 0..1, and a move exists (0).
+//   b: cur 4, home 6, bound 0..8: E = 4, so home's 6 is an own shape and never a move; the only move is down, to 3.
+//   c: cur 3, +7 semitones, bound 0..4: steps moves to 2 or 4; a move to 4 breaks the span, so a size is forced: the span holds.
+//   d: cur 4, +5 semitones, bound 4..4: no count moves, so the size moves (to -5, the only other size 4 passes fit) and a move is reported.
+struct StepsCase { Settings cur, home; Bound b; };
+StepsCase stepsMustCase(int which) {
+  StepsCase t;
+  t.cur.enabled = true;
+  t.cur.stepUnit = StepUnit::Semitones;
+  t.cur.stepSize = 5;
+  if (which == 0) { t.cur.steps = 1; t.home = t.cur; t.home.steps = 3; t.b = Bound{true, 0, 1}; }
+  if (which == 1) { t.cur.steps = 4; t.home = t.cur; t.home.steps = 6; t.b = Bound{true, 0, 8}; }
+  if (which == 2) { t.cur.steps = 3; t.cur.stepSize = 7; t.home = t.cur; t.b = Bound{true, 0, 4}; }
+  if (which == 3) { t.cur.steps = 4; t.home = t.cur; t.b = Bound{true, 4, 4}; }
+  return t;
+}
+LockSet transpositionOnly() {
+  LockSet l = allStructureLocked();
+  l.set(P::Steps, false); l.set(P::StepUnit, false); l.set(P::StepSize, false);
+  return l;
+}
+struct Rz25Steps { int a = 0, b = 0, c = 0, d = 0, sawFour = 0, sawTwo = 0; };
+Rz25Steps rz25Steps(const Plants& pl) {
+  Rz25Steps o;
+  for (std::uint32_t k = 0; k < 400; ++k) {
+    for (int w = 0; w < 4; ++w) {
+      const StepsCase t = stepsMustCase(w);
+      Request q; q.verb = Verb::Structure; q.seed = k; q.click = k * 3; q.chaosPm = 1 + k % 9; q.amountPm = 0; q.mustChange = true; q.plants = pl;
+      q.locks = transpositionOnly();
+      q.bounds.set(P::Steps, t.b.lo, t.b.hi);
+      const Result x = randomize(t.cur, t.home, q);
+      const Settings& s = x.settings;
+      const std::int64_t span = std::abs(static_cast<std::int64_t>(s.steps) * s.stepSize);
+      if (w == 0 && (x.nothingToDraw || !inRange(s.steps, 0, 1))) ++o.a;
+      if (w == 1 && (x.nothingToDraw || s.steps != 3)) ++o.b;
+      if (w == 2) {
+        if (x.nothingToDraw || (s.steps != 2 && s.steps != 4) || span > 24) ++o.c;
+        o.sawFour += s.steps == 4;
+        o.sawTwo += s.steps == 2;
+      }
+      if (w == 3 && (x.nothingToDraw || s.steps != 4 || s.stepSize != -5 || s.stepUnit != StepUnit::Semitones)) ++o.d;
+    }
+  }
+  return o;
+}
+void testRZ25Steps() {
+  std::puts("RZ25 (steps): must change's steps half, and the two E sites of its size moves");
+  Plants a; a.stepsMoveNoRange = true;
+  Plants b; b.stepsMoveNoOwn = true;
+  Plants c; c.forcedSizeAtThree = true;
+  Plants d; d.sizeMoveAtThree = true;
+  plant(rz25Steps(a).a > 0, "RZ25 detects must change's steps moves ignoring the bound (home 3 outside 0..1)");
+  plant(rz25Steps(b).b > 0, "RZ25 detects a must-change steps move into a player's-own-shape count (home 6 above E = 4)");
+  plant(rz25Steps(c).c > 0, "RZ25 detects the forced size of a must-change steps move stopping at the literal 3 (a move to 4 at +7 breaks the span)");
+  plant(rz25Steps(d).d > 0, "RZ25 detects the must-change size move stopping at cur.steps 3 (a count of 4 never moves its size)");
+  const Rz25Steps o = rz25Steps(Plants{});
+  check(o.a == 0, "RZ25: cur 1, home 3, bound 0..1: steps stays inside the bound");
+  check(o.b == 0, "RZ25: cur 4, home 6, bound 0..8: home 6 is never a must-change move (steps moves to 3)");
+  check(o.c == 0 && o.sawFour > 0 && o.sawTwo > 0, "RZ25: cur 3, +7, bound 0..4: a move to 4 keeps the span within 24 (to 4 " + std::to_string(o.sawFour) + " times, to 2 " + std::to_string(o.sawTwo) + ")");
+  check(o.d == 0, "RZ25: cur 4, +5, bound 4..4: no count moves, the size moves to -5 and a move is reported");
+}
 void testRZ25() {
   std::puts("RZ25: must change inside the bound");
   Plants a; a.homeIsMustChange = true;
@@ -1217,6 +1282,15 @@ void dumpRandomizeCases() {
         c.rq.verb = Verb::Structure; c.rq.seed = 7 * k + 1; c.rq.click = k; c.rq.chaosPm = 1000; c.rq.amountPm = 1000; c.rq.mustChange = false;
         c.rq.bounds.set(P::Steps, 0, 4); cases.push_back(c); }
     }
+    // The `steps` half of must change under a bound (testRZ25Steps's four settings, transposition unlocked only, amount 0), 10 seeds each.
+    for (std::uint32_t k = 0; k < 10; ++k)
+      for (int w = 0; w < 4; ++w) {
+        const StepsCase t = stepsMustCase(w);
+        LockSet u; u.set(P::Steps); u.set(P::StepUnit); u.set(P::StepSize);
+        targeted(t.cur, u, 2000 + k * 10 + static_cast<std::uint32_t>(w));
+        cases.back().home = t.home;
+        cases.back().rq.bounds.set(P::Steps, t.b.lo, t.b.hi);
+      }
   }
   std::printf("{\"format\": \"arp-randomize-cases/2\", \"note\": \"GENERATED by arp_tests --dump-randomize-cases (SPEC 15 known answers for the lab twin: 300 random cases, then targeted must-change cases, then cases with per-key bounds); tools/core_params_check.py checks it is current\", \"cases\": [\n");
   for (std::size_t i = 0; i < cases.size(); ++i) {
@@ -1260,6 +1334,7 @@ void runRandomizeTests() {
   testRZ23();
   testRZ24();
   testRZ25();
+  testRZ25Steps();
   testRZ26();
   testRZ27();
 }
