@@ -301,6 +301,14 @@ if [ "$noexc_bad" = 0 ]; then
 else
   cat "$copy_log"; echo "FAIL  copy-in: the listed files do not compile with -fno-exceptions"; copy_rc=1
 fi
+# Plant: an unguarded try under the same flags must NOT compile, or the check above would pass whatever the guard did (a compiler that
+# ignored -fno-exceptions, or flags that never reached it).
+printf 'int f(){ try { return 1; } catch (...) { return 0; } }\n' >"$copy_dir/noexc_plant.cpp"
+if "$cxx" -std=c++20 -O1 -fno-exceptions -Wall -Wextra -Werror -c "$copy_dir/noexc_plant.cpp" -o "$copy_dir/noexc_plant.o" >/dev/null 2>&1; then
+  echo "FAIL  copy-in plant: an unguarded try compiled under -fno-exceptions, so that check cannot fail"; copy_rc=1
+else
+  echo "PASS  copy-in plant: an unguarded try is refused under -fno-exceptions (the check above has teeth)"
+fi
 [ "$copy_rc" = 0 ] || rc=1
 
 [ "$rc" = 0 ] && echo "PASS  core_test: all binaries green" || echo "FAIL  core_test: see FAIL lines above"
