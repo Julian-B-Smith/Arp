@@ -1557,3 +1557,12 @@ errors, not the human's rulings. D-060 stands as ratified; this entry corrects i
 - **The staggered-flip test (the CPU step's criterion 7) stays in 1.0, after the bounds** (by poll, as recommended). SPEC §9's
   four flip groups ship in 1.0 with or without the blend. D-060 had moved it after 1.0 with the blend; the poll never asked.
   **Order now:** bounds, the staggered-flip test, presets, the readiness notice.
+
+## D-063 — The factory presets: Init is pure defaults, one shared phrase, a preset gate (RATIFIED by poll, 2026-11-29)
+
+On the lead's draft, `docs/design/factory-presets.md` (Init plus 12 starters):
+- **Init stays pure defaults, with the arp off.** Asked whether Init should have the arp on, the human asked whether this was
+  horde's init or Arp's, and said horde's init must not default to the arp on. These are Arp's module presets, but horde's init may
+  load Arp's Init, so the lead keeps Init byte-equal to the defaults (`enabled` off) to honour that either way. The starters turn it on.
+- **One shared phrase** on the listening page (as recommended), so the presets compare.
+- **A preset gate in `./verify`** (a protected change, approved as recommended): the rules in ROADMAP's acceptance for the presets.
