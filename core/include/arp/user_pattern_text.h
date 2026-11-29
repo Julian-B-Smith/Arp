@@ -18,7 +18,8 @@
 //   - `pick` is the string "order" | "low" | "high" | "chord", or an integer 1..8 (3 and 3.0 and 3e0, not "3"); anything else is
 //     read as "order" (SPEC 4.6).
 // A refusal carries its reason and never a crash: the text is bounded (kMaxUserPatternTextBytes), nesting is bounded
-// (kMaxUserPatternDepth), numbers are converted without overflow, and an allocation failure (std::bad_alloc) is a refusal, not an exception.
+// (kMaxUserPatternDepth), numbers are converted without overflow, and an allocation failure (std::bad_alloc) on the READ path is a refusal, not an exception (the writer is not guarded: a huge name can still throw from it;
+// with exceptions off there is nothing to catch).
 // Strings must be valid UTF-8; an escaped lone surrogate is refused (it has no UTF-8 form); so is a text with a trailing NUL byte (it is
 // not whitespace). A UTF-8 byte-order mark at the start is skipped.
 //
@@ -30,7 +31,7 @@
 //   - strings escaped as JSON.stringify does (\" \\ \b \f \n \r \t, other control characters as \u00xx in lower case, everything
 //     else raw), with invalid UTF-8 in `name` replaced by U+FFFD so the output is always valid text;
 //   - `name` trimmed and cut exactly as the reader cuts it (JavaScript's trim set, at most 60 UTF-16 units, a cut inside a surrogate pair
-//     drops the pair, "Untitled" when nothing is left), as the lab's cutName does for its Export and Save.
+//     drops the pair, trimmed again after the cut, "Untitled" when nothing is left), as the lab's cutName does for its Export and Save.
 // The pattern is validated first (a struct out of range writes what setUserPattern would keep). `saved` is the lab's export date:
 // the core reads no clock, so it is written only when the caller passes one (horde passes none; the lab's date is ignored on read).
 // Because the writer cuts the name as the reader does, write(read(write(p, n), ...).pattern, ...name) == write(p, n) for every name n

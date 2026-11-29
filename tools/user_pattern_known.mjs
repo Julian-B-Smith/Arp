@@ -36,7 +36,7 @@ const userObjSrc = slice("  const userObj = () =>", "\n").trim();               
 for (const pinned of [
   "    u.length = n.length; u.step_size = n.step_size; u.step_unit = n.step_unit;",
   "    n.steps.forEach((st, i) => { u.steps[i] = Object.assign({}, ARP_BANK.step_defaults, st); });",
-  "const name = cutName($(\"libName\").value || \"\") || \"My pattern\", f = toFile(name);",
+  "$(\"libExport\").addEventListener(\"click\", () => {\n      const name = cutName($(\"libName\").value || \"\") || \"My pattern\", f = toFile(name);",
   "new Blob([JSON.stringify(f, null, 2)], { type: \"application/json\" })",
 ]) if (!html.includes(pinned)) throw new Error("user_pattern_known: the lab's source line this tool restates changed: " + pinned.trim());
 const readerSrc = slice("  function checkFormat(obj) {", "  function loadPattern(");           // checkFormat, normalizePattern, toFile
@@ -144,7 +144,7 @@ add("bool-defaults-explicit", mk({ length: 1 }, [{ on: true, tie: false, vel: 10
 const rep = (c, n) => c.repeat(n);
 for (const [k, n] of [["absent", undefined], ["empty", ""], ["blank", "  \t "], ["padded", "  x  "], ["60", rep("a", 60)], ["61", rep("a", 61)], ["100", rep("é", 100)], ["number", 5], ["null", null],
   ["nbsp", "   hi 　﻿"], ["controls", "a\tb\nc\r\"d\\e\u0001\u001f"], ["slash", "a/b\\/c"], ["emoji-fits", rep("a", 58) + "\u{1F600}"], ["emoji-over", rep("a", 59) + "\u{1F600}x"], ["emoji-over-end", rep("a", 59) + "\u{1F600}"], ["emoji-30", rep("\u{1F600}", 30)], ["emoji-31", rep("\u{1F600}", 31)], ["emoji-mid", rep("a", 10) + "\u{1F600}" + rep("a", 10)],
-["cjk", "パターン   "], ["trailing-after-cut", rep("a", 58) + "  b"], ["nul", "a\u0000b"], ["long-2000", rep("n", 2000)], ["long-emoji", rep("\u{1F600}", 300)]]) {
+["cjk", "パターン   "], ["trailing-after-cut", rep("a", 58) + "  b"], ["trailing-after-cut-59", rep("a", 59) + " b"], ["trailing-after-cut-emoji", rep("a", 58) + " \u{1F600}"], ["nul", "a\u0000b"], ["long-2000", rep("n", 2000)], ["long-emoji", rep("\u{1F600}", 300)]]) {
   const o = { format: F, steps: [{ pick: 1 }] };
   if (n !== undefined) o.name = n;
   add("name-" + k, j(o));
@@ -236,6 +236,13 @@ check(fresh.split("\n").slice(0, -2).join("\n") + "\n" !== committed, "plant fir
 check(flip(fresh, "file:", "fime:") !== committed, "plant fires: a renamed case differs from the committed one");
 check(committed === fresh, `${KNOWN} is what the lab's own reader and writer produce today (${cases.length} cases, ${fresh.split("\n").filter(l => l.includes("\tok\t")).length} readable, ${fresh.split("\n").filter(l => l.endsWith("\trefuse")).length} refused)`);
 if (committed !== fresh) console.log("  regenerate with: node tools/user_pattern_known.mjs --write (only for a deliberate change of the lab's format, with a decision)");
+// the lab's name cut is idempotent: cutName(cutName(x)) === cutName(x), over the corpus's names and the cases that end a cut on whitespace
+{
+  const names = ["", "  ", " x ", "a".repeat(100), "a".repeat(59) + " b", "a".repeat(58) + " \u{1F600}", "a".repeat(58) + "  b", "a".repeat(59) + "\u{1F600}x", "\u3000x\u3000", "\u{1F600}".repeat(31), " ".repeat(70) + "x"];
+  const bad = names.filter(n => lab.cutName(lab.cutName(n)) !== lab.cutName(n));
+  check(bad.length === 0, `the lab's cutName is idempotent over ${names.length} names (incl. a cut that ends on whitespace)`);
+  check(lab.cutName("a".repeat(59) + " b") === "a".repeat(59), "plant-free known answer: 59 'a' + ' b' is cut to 59 'a' (the trailing space after the cut is trimmed)");
+}
 // the slice itself must be the lab's code: a perturbed copy of its source must read differently (a vacuous harness would not notice)
 {
   const probe = new Function("ArpCore", "ARP_BANK", "FORMAT", "state", "Date", userObjSrc + "\n" + readerSrc.replace('obj.format !== FORMAT', 'false') + "\nreturn { checkFormat };")(ArpCore, ARP_BANK, F, { user: null }, function () { });

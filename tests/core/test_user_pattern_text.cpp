@@ -455,7 +455,8 @@ void testRoundTrip() {
   }
   // The writer cuts the name as the reader does, so write(read(write(p, n))) == write(p, n) for ANY name, including ones the reader would trim or cut.
   const std::vector<std::string> odd = {"", "  ", "  padded  ", std::string(100, 'a'), std::string(59, 'a') + "\xF0\x9F\x98\x80x", std::string(59, 'a') + "\xF0\x9F\x98\x80",
-                                        "\xE3\x80\x80x\xE3\x80\x80", "a\xFF" + std::string(70, 'b'), "\xC2\xA0\xC2\xA0", std::string(40, ' ') + "x" + std::string(40, ' ')};
+                                        "\xE3\x80\x80x\xE3\x80\x80", "a\xFF" + std::string(70, 'b'), "\xC2\xA0\xC2\xA0", std::string(40, ' ') + "x" + std::string(40, ' '),
+                                        std::string(59, 'a') + " b", std::string(58, 'a') + " \xF0\x9F\x98\x80", std::string(58, 'a') + "  b"};   // a cut that ends on whitespace is trimmed again
   int oddBad = 0;
   for (const std::string& nm : odd) {
     const std::string w1 = arp::writeUserPattern(UserPattern{}, nm);

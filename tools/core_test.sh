@@ -289,6 +289,18 @@ if copyin_build "$copy_doc"; then
 else
   cat "$copy_log"; echo "FAIL  copy-in: the listed files do not build the shipped-library smoke on their own"; copy_rc=1
 fi
+# The core must also build with exceptions off (hosts do that): the one try/catch (readUserPattern's bad_alloc guard) is compiled out there. The control is the
+# build above; this one adds -fno-exceptions to the same listed files and must succeed.
+noexc_bad=0
+: >"$copy_log"
+for f in "$copy_dir/tree"/core/src/*.cpp; do
+  "$cxx" -std=c++20 -O1 -fno-exceptions ${copy_defs[@]+"${copy_defs[@]}"} -Wall -Wextra -Werror -I"$copy_dir/tree/core/include" -c "$f" -o "$copy_dir/noexc.o" >>"$copy_log" 2>&1 || noexc_bad=1
+done
+if [ "$noexc_bad" = 0 ]; then
+  echo "PASS  copy-in: the listed translation units compile with -fno-exceptions (-Wall -Wextra -Werror)"
+else
+  cat "$copy_log"; echo "FAIL  copy-in: the listed files do not compile with -fno-exceptions"; copy_rc=1
+fi
 [ "$copy_rc" = 0 ] || rc=1
 
 [ "$rc" = 0 ] && echo "PASS  core_test: all binaries green" || echo "FAIL  core_test: see FAIL lines above"

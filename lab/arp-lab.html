@@ -4456,7 +4456,7 @@ function arpIntsToSettings(a) {
   function cutName(s) {
     let t = s.trim().slice(0, 60);
     if (/[\ud800-\udbff]$/.test(t)) t = t.slice(0, -1);
-    return t;
+    return t.trimEnd();   // the cut can land just after whitespace: trim again, so cutName(cutName(x)) === cutName(x)
   }
   function normalizePattern(obj) {
     const c = new ArpCore(); c.setUserPattern(obj); const g = c.getUserPattern();

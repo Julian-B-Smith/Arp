@@ -358,6 +358,18 @@ std::int32_t pickOf(const Value* v, const Pl& pl) {
   return kPickOrder;
 }
 
+// The end of s[a, b) with trailing JavaScript whitespace removed (s is valid UTF-8, or at worst a lone byte the walk-back treats as a character).
+std::size_t trimmedEnd(std::string_view s, std::size_t a, std::size_t b) {
+  while (b > a) {
+    std::size_t k = b - 1;
+    while (k > a && (static_cast<unsigned char>(s[k]) & 0xC0) == 0x80) --k;
+    std::uint32_t cp = 0;
+    if (decodeUtf8(s, k, cp) == 0 || !isJsSpace(cp)) break;
+    b = k;
+  }
+  return b;
+}
+
 // The name as the lab keeps it: trimmed (JavaScript's trim set), then cut to 60 UTF-16 units (a cut that would fall inside a surrogate
 // pair drops the pair, as the lab's cutName drops the orphaned high half), "Untitled" when nothing is left. The READER and the WRITER both
 // apply it, so write(read(write(p, n))) == write(p, n) for every n. `s` must be valid UTF-8 (the reader validated it, the writer repairs it).
@@ -368,13 +380,7 @@ std::string cutName(std::string_view s, const Pl& pl) {
     if (n == 0 || !isJsSpace(cp)) break;
     a += static_cast<std::size_t>(n);
   }
-  while (b > a) {
-    std::size_t k = b - 1;
-    while (k > a && (static_cast<unsigned char>(s[k]) & 0xC0) == 0x80) --k;
-    std::uint32_t cp = 0;
-    if (decodeUtf8(s, k, cp) == 0 || !isJsSpace(cp)) break;
-    b = k;
-  }
+  b = trimmedEnd(s, a, b);
   std::string out;
   int units = 0;
   for (std::size_t k = a; k < b;) {
@@ -389,6 +395,7 @@ std::string cutName(std::string_view s, const Pl& pl) {
     out.append(s.substr(k, static_cast<std::size_t>(n)));
     k += static_cast<std::size_t>(n);
   }
+  out.resize(trimmedEnd(out, 0, out.size()));   // a cut can land just after whitespace: trim again, so cutName(cutName(x)) == cutName(x)
   return out.empty() ? "Untitled" : out;
 }
 
@@ -554,8 +561,10 @@ std::string writeImpl(const UserPattern& in, std::string_view name, std::string_
   return out;
 }
 
-// An allocation failure is a refusal, not an exception through the host's call (the text is capped, but memory can still run out).
+// On the READ path an allocation failure is a refusal, not an exception through the host's call (the text is capped, but memory can still run out).
+// The writer is not guarded: a huge name can still throw std::bad_alloc from it.
 UserPatternRead guarded(std::string_view text, const Pl& pl) {
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)   // `try` does not compile under -fno-exceptions
   try {
     return readImpl(text, pl);
   } catch (const std::bad_alloc&) {
@@ -563,6 +572,9 @@ UserPatternRead guarded(std::string_view text, const Pl& pl) {
     r.reason = "out of memory while reading the text";
     return r;
   }
+#else
+  return readImpl(text, pl);
+#endif
 }
 
 }  // namespace
