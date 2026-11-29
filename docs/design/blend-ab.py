@@ -4,8 +4,10 @@
 # the figure; absolute numbers are a busy machine's. For the idle absolute run D-060 owes, check the load column it prints per round.
 # Usage: python3 docs/design/blend-ab.py <repo> [rounds=6] [reps=15] [out=ab.json]; AB_CLOCK=wall for the wall-clock pass.
 # Needs build/bench (bash tools/core_bench.sh) and build/bench-blend (bash tools/core_bench.sh blend).
-# Recovered 2026-11-29 from the session that ran it on 2026-11-05; that run's data (ab2.json) was lost with the scratch directory, so
-# traces/2026-11-05-blend-ab-busy.md's table is its only record.
+# Reconstructed 2026-11-29 from the session that ran it on 2026-11-05, and NOT yet run in this form; that run's data (ab2.json) was
+# lost with the scratch directory, so traces/2026-11-05-blend-ab-busy.md's table is its only record.
+# The estimate method (traces/2026-11-29-blend-verdict.md): scale these RATIOS by the idle figures. The absolute add column is valid
+# only on an idle machine; on a busy one it is inflated by the machine's slowdown (about 2x on 2026-11-05).
 import re, subprocess, sys, statistics, json, os
 
 R = sys.argv[1]                     # repo root
@@ -77,10 +79,10 @@ for path, med in data.items():
         base = med[f"{b} | flag off"]
         for lab in [l for l in med if l.startswith(b + " |")]:
             ratios = [med[lab][c]["pct"] / base[c]["pct"] for c in base if c in med[lab] and base[c]["pct"] > 0]
-            adds = [4 * (med[lab][c]["pct"] - base[c]["pct"]) for c in base if c in med[lab]]   # the additive reading, x4
+            adds = [4 * (med[lab][c]["pct"] - base[c]["pct"]) for c in base if c in med[lab]]   # absolute add, x4: valid only on an idle machine
             worst = max(med[lab].items(), key=lambda kv: kv[1]["pct"])
             evd = [c for c in base if c in med[lab] and med[lab][c]["ev"] != base[c]["ev"]]   # heavy layers must match: 0 expected
             p99r = max(med[lab][c]["p99ns"] / base[c]["p99ns"] for c in base if c in med[lab])
             print(f"  {lab:70s} events differ in {len(evd)} configs | p99 ratio max x{p99r:.3f} | ratio median x{statistics.median(ratios):.3f} max x{max(ratios):.3f}"
-                  f" | add x4 median {statistics.median(adds):+.3f} max {max(adds):+.3f} % | worst x4 {4 * worst[1]['pct']:.3f} % at {worst[0]}"
+                  f" | absolute add x4 (idle only) median {statistics.median(adds):+.3f} max {max(adds):+.3f} % | worst x4 {4 * worst[1]['pct']:.3f} % at {worst[0]}"
                   f" | slowest call {max(v['maxdl'] for v in med[lab].values()):.1f} % of its block")
