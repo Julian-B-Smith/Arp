@@ -8,6 +8,14 @@
 # The plant-enabled binaries compile core.cpp themselves, with ARP_PLANTS, so the shipped
 # library target never contains a fault switch.
 set(ARP_TEST_SOURCES test_core.cpp test_m1b.cpp test_m2a.cpp test_m2b.cpp test_m3.cpp test_random.cpp test_randomize.cpp test_evict.cpp test_input.cpp digest_corpus.cpp test_digest.cpp test_int128.cpp alloc_hook.cpp)
+if(ARP_BLEND)
+  list(APPEND ARP_TEST_SOURCES test_blend.cpp)   # the flag-on suite (design morph-blend.md, D-056); flag off, the file is not even compiled
+endif()
+# One definition in every translation unit (the layout of Settings and Core depends on it): each target below that compiles core sources or includes core.h itself gets it.
+set(ARP_BLEND_DEF "")
+if(ARP_BLEND)
+  set(ARP_BLEND_DEF ARP_BLEND=1)
+endif()
 find_package(Threads REQUIRED)   # U1 runs a real second thread against the triple buffer
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,12 +23,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(arp_core_plants OBJECT ${ARP_CORE_SOURCES})
 target_include_directories(arp_core_plants PUBLIC ${ARP_CORE_DIR}/include)
-target_compile_definitions(arp_core_plants PUBLIC ARP_PLANTS)
+target_compile_definitions(arp_core_plants PUBLIC ARP_PLANTS ${ARP_BLEND_DEF})
 target_compile_options(arp_core_plants PRIVATE ${ARP_WARN})
 
 add_library(arp_core_plants_soft OBJECT ${ARP_CORE_SOURCES})
 target_include_directories(arp_core_plants_soft PUBLIC ${ARP_CORE_DIR}/include)
-target_compile_definitions(arp_core_plants_soft PUBLIC ARP_PLANTS ARP_FORCE_INT128_FALLBACK)
+target_compile_definitions(arp_core_plants_soft PUBLIC ARP_PLANTS ARP_FORCE_INT128_FALLBACK ${ARP_BLEND_DEF})
 target_compile_options(arp_core_plants_soft PRIVATE ${ARP_WARN})
 
 # The committed stream digest (test_digest.cpp): the suite's output, hashed, from the pre-optimisation core (D-030).
@@ -29,13 +37,13 @@ set(ARP_RANDOM_DIGEST_FILE ${CMAKE_CURRENT_SOURCE_DIR}/stream_digest_random.txt)
 set(ARP_RANDOMIZE_DIGEST_FILE ${CMAKE_CURRENT_SOURCE_DIR}/randomize_digest.txt)   # SPEC 15 RZ1: the randomize digest (test_randomize.cpp), identical on every platform
 add_executable(arp_tests ${ARP_TEST_SOURCES} $<TARGET_OBJECTS:arp_core_plants>)
 target_include_directories(arp_tests PRIVATE ${ARP_CORE_DIR}/include)
-target_compile_definitions(arp_tests PRIVATE ARP_PLANTS ARP_DIGEST_FILE="${ARP_DIGEST_FILE}" ARP_RANDOM_DIGEST_FILE="${ARP_RANDOM_DIGEST_FILE}" ARP_RANDOMIZE_DIGEST_FILE="${ARP_RANDOMIZE_DIGEST_FILE}")
+target_compile_definitions(arp_tests PRIVATE ARP_PLANTS ${ARP_BLEND_DEF} ARP_DIGEST_FILE="${ARP_DIGEST_FILE}" ARP_RANDOM_DIGEST_FILE="${ARP_RANDOM_DIGEST_FILE}" ARP_RANDOMIZE_DIGEST_FILE="${ARP_RANDOMIZE_DIGEST_FILE}")
 target_compile_options(arp_tests PRIVATE ${ARP_WARN})
 target_link_libraries(arp_tests PRIVATE Threads::Threads)
 
 add_executable(arp_tests_fallback ${ARP_TEST_SOURCES} $<TARGET_OBJECTS:arp_core_plants_soft>)
 target_include_directories(arp_tests_fallback PRIVATE ${ARP_CORE_DIR}/include)
-target_compile_definitions(arp_tests_fallback PRIVATE ARP_PLANTS ARP_FORCE_INT128_FALLBACK ARP_DIGEST_FILE="${ARP_DIGEST_FILE}" ARP_RANDOM_DIGEST_FILE="${ARP_RANDOM_DIGEST_FILE}" ARP_RANDOMIZE_DIGEST_FILE="${ARP_RANDOMIZE_DIGEST_FILE}")
+target_compile_definitions(arp_tests_fallback PRIVATE ARP_PLANTS ARP_FORCE_INT128_FALLBACK ${ARP_BLEND_DEF} ARP_DIGEST_FILE="${ARP_DIGEST_FILE}" ARP_RANDOM_DIGEST_FILE="${ARP_RANDOM_DIGEST_FILE}" ARP_RANDOMIZE_DIGEST_FILE="${ARP_RANDOMIZE_DIGEST_FILE}")
 target_compile_options(arp_tests_fallback PRIVATE ${ARP_WARN})
 target_link_libraries(arp_tests_fallback PRIVATE Threads::Threads)
 
@@ -49,7 +57,7 @@ target_compile_options(arp_shipped_smoke PRIVATE ${ARP_WARN})
 add_library(arp_core_soft STATIC ${ARP_CORE_SOURCES})
 target_include_directories(arp_core_soft PUBLIC ${ARP_CORE_DIR}/include)
 target_compile_features(arp_core_soft PUBLIC cxx_std_20)
-target_compile_definitions(arp_core_soft PUBLIC ARP_FORCE_INT128_FALLBACK)
+target_compile_definitions(arp_core_soft PUBLIC ARP_FORCE_INT128_FALLBACK ${ARP_BLEND_DEF})
 set_target_properties(arp_core_soft PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(arp_core_soft PRIVATE ${ARP_WARN})
 add_executable(arp_bench bench.cpp alloc_hook.cpp)

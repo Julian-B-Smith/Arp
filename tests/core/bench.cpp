@@ -38,6 +38,9 @@
 #include "arp/int128.h"
 #include "arp/pattern.h"
 #include "arp/types.h"
+#if ARP_BLEND
+#include "arp/draw.h"
+#endif
 #define private public
 #include "arp/core.h"
 #undef private
@@ -87,7 +90,70 @@ struct Scenario {
   const char* benchOnly = nullptr; // not null: left out of BOTH digests, and this is why (added after the randomness digest was cut; including it would change that pinned file)
   std::optional<UserPattern> user;
   Scale scale{0, 0xAB5};   // horde's global scale: C major
+#if ARP_BLEND
+  // The pattern blend (docs/design/morph-blend.md; ROADMAP T-007 CPU step, criterion 4): the corners to write before the run (an empty one is left as it is),
+  // the set the blocks carry, and whether the weights move: every block gets different weights (the worst case for resolveBlend, which runs at every set change).
+  struct BlendCfg {
+    std::array<std::vector<CornerLayer>, kMaxCorners> corners;
+    std::vector<SetEntry> set;
+    bool puck = false;
+  };
+  std::optional<BlendCfg> blend;
+#endif
 };
+
+#if ARP_BLEND
+// A busy layer: 16 steps, every one a note with its own velocity, gate, pitch offset (-2..2), probability below 100 (85..99), ratchets (4 on three steps in four, else 2 or 3)
+// and a trigger on about a third of them. A pure function of `id` (mulberry32Once), so every id is a different pattern and a run is reproducible.
+UserPattern busyLayer(std::uint32_t id, int prob = -1) {
+  UserPattern u;
+  u.length = 16;
+  u.stepSize = 12;
+  for (std::uint32_t i = 0; i < 16; ++i) {
+    const std::uint32_t a = mulberry32Once(id * 977u + i * 131u + 1u), b = mulberry32Once(id * 977u + i * 131u + 2u), c = mulberry32Once(id * 977u + i * 131u + 3u);
+    PatternStep& st = u.steps[i];
+    st.on = true;
+    st.tie = false;
+    st.vel = 80 + static_cast<int>(a % 51);
+    st.gate = 100 + static_cast<int>(b % 101);
+    st.step = static_cast<int>(c % 5) - 2;
+    st.prob = prob >= 0 ? prob : 85 + static_cast<int>((a >> 8) % 15);
+    st.ratchet = (b >> 8) % 4 == 0 ? 2 + static_cast<int>((c >> 8) % 2) : 4;
+    st.trig = (c >> 12) % 3 == 0 ? 1 + static_cast<int>((a >> 16) % 8) : 0;
+  }
+  return u;
+}
+// A layer of ties only, each step different (velocity, gate, offset): at a step it offers an alternative no other layer offers, and it never plays by itself.
+UserPattern tieLayer(std::uint32_t id) {
+  UserPattern u;
+  u.length = 16;
+  for (std::uint32_t i = 0; i < 16; ++i) {
+    const std::uint32_t a = mulberry32Once(id * 7919u + i * 61u + 5u);
+    PatternStep& st = u.steps[i];
+    st.on = true;
+    st.tie = true;
+    st.vel = 60 + static_cast<int>(a % 70);
+    st.gate = 20 + static_cast<int>((a >> 8) % 181);
+    st.step = static_cast<int>((a >> 16) % 5) - 2;
+  }
+  return u;
+}
+// A HEAVY layer: the base load's own one-step pattern copied to all 16 steps, only the velocity set apart per layer (70 + 4 x id), so the layers never merge and every
+// step offers one alternative per layer, while the events are exactly the base load's (velocity changes no count). busyLayer's prob < 100 and lighter ratchets play
+// fewer notes than the base, so a busy-layer run reads CHEAPER than the base and cannot bound the blend's cost (the lead's first A/B, 2026-11-05: x0.7-0.93).
+UserPattern heavyLayer(const UserPattern& base, std::uint32_t id) {
+  UserPattern u = base;
+  u.length = 16;
+  for (std::uint32_t i = 0; i < 16; ++i) { u.steps[i] = base.steps[0]; u.steps[i].vel = 70 + 4 * static_cast<int>(id); }
+  return u;
+}
+CornerLayer layerOf(const UserPattern& u, int share) { CornerLayer l; l.pattern = Pattern::User; l.user = u; l.share = share; return l; }
+std::vector<SetEntry> fourCorners() {   // the four corners at 250,000 each
+  std::vector<SetEntry> v;
+  for (int c = 0; c < kMaxCorners; ++c) { SetEntry e; e.pattern = Pattern::User; e.corner = c; e.weight = 250000; v.push_back(e); }
+  return v;
+}
+#endif
 
 Settings baseSettings() {
   Settings s;
@@ -261,6 +327,75 @@ std::vector<Scenario> scenarios() {
     sc.benchOnly = "D-038: added after the randomness digest was cut from ed943b2";
     v.push_back(std::move(sc));
   }
+#if ARP_BLEND
+  // The blend family (ROADMAP T-007 CPU step, criterion 4; only in a build with ARP_BLEND, so the flag-off benchmark is unchanged). The two heaviest loads of the CPU envelope
+  // in docs/horde-copy-in.md, each as: CONTROL (a single-entry set, weight 1,000,000, on the plain user pattern: the flag compiled in and the machinery on, but no blend);
+  // 4 busy layers (four corners of one busy 16-step layer); 16 busy layers (four corners of four); a MOVING PUCK (the 16 layers, the weights different at every block, so the
+  // operator runs at every set change). The flag-on build with NO set is the plain base scenario above (compare it with the flag-off build's). Then ONE tie-heavy case for
+  // the look-ahead's peak. All benchOnly: both pinned digests were cut before the blend existed.
+  {
+    const char* const why = "T-007 CPU step: added after the digests were cut; the blend exists only under ARP_BLEND";
+    struct Base { const char* name; std::function<void(Scenario&)> load; };
+    const Base bases[] = {
+        {"B++ with randomness", [loadBHeavy](Scenario& s) { loadBHeavy(s); s.st.steps = 4; s.st.stepSize = 2; s.st.velRandom = 100; s.st.gateRandom = 100; s.st.randomCurve = 100; }},
+        {"the 112-key ratchet 4 chord with randomness", load112Random},
+    };
+    auto addBlend = [&](const std::string& name, const Base& b, const std::function<void(Scenario::BlendCfg&, const UserPattern&)>& cfg) {
+      Scenario sc;
+      sc.name = "BLEND " + name + ": " + b.name + ", vel_random = gate_random = random_curve = 100";
+      sc.st = baseSettings();
+      b.load(sc);
+      sc.lightDigest = true;
+      sc.benchOnly = why;
+      Scenario::BlendCfg c;
+      cfg(c, *sc.user);
+      sc.blend = std::move(c);
+      v.push_back(std::move(sc));
+    };
+    for (const Base& b : bases) {
+      addBlend("control, single-entry set", b, [](Scenario::BlendCfg& c, const UserPattern&) { SetEntry e; e.pattern = Pattern::User; e.corner = 0; e.weight = 1000000; c.set = {e}; });   // corner 0 = the plain user pattern setUserPattern wrote
+      addBlend("4 busy layers", b, [](Scenario::BlendCfg& c, const UserPattern&) {
+        for (int k = 0; k < 4; ++k) c.corners[static_cast<std::size_t>(k)] = {layerOf(busyLayer(static_cast<std::uint32_t>(k)), 1000000)};
+        c.set = fourCorners();
+      });
+      addBlend("16 busy layers", b, [](Scenario::BlendCfg& c, const UserPattern&) {
+        for (int k = 0; k < 4; ++k)
+          for (int j = 0; j < 4; ++j) c.corners[static_cast<std::size_t>(k)].push_back(layerOf(busyLayer(static_cast<std::uint32_t>(4 * k + j)), 250000));
+        c.set = fourCorners();
+      });
+      addBlend("moving puck, 16 busy layers, weights change every block", b, [](Scenario::BlendCfg& c, const UserPattern&) {
+        for (int k = 0; k < 4; ++k)
+          for (int j = 0; j < 4; ++j) c.corners[static_cast<std::size_t>(k)].push_back(layerOf(busyLayer(static_cast<std::uint32_t>(4 * k + j)), 250000));
+        c.set = fourCorners();
+        c.puck = true;
+      });
+      // Event-matched: the base's own pattern in every layer (heavyLayer), so the difference from the base IS the blend's cost.
+      addBlend("4 heavy layers", b, [](Scenario::BlendCfg& c, const UserPattern& base) {
+        for (int k = 0; k < 4; ++k) c.corners[static_cast<std::size_t>(k)] = {layerOf(heavyLayer(base, static_cast<std::uint32_t>(k)), 1000000)};
+        c.set = fourCorners();
+      });
+      addBlend("16 heavy layers", b, [](Scenario::BlendCfg& c, const UserPattern& base) {
+        for (int k = 0; k < 4; ++k)
+          for (int j = 0; j < 4; ++j) c.corners[static_cast<std::size_t>(k)].push_back(layerOf(heavyLayer(base, static_cast<std::uint32_t>(4 * k + j)), 250000));
+        c.set = fourCorners();
+      });
+      addBlend("moving puck, 16 heavy layers, weights change every block", b, [](Scenario::BlendCfg& c, const UserPattern& base) {
+        for (int k = 0; k < 4; ++k)
+          for (int j = 0; j < 4; ++j) c.corners[static_cast<std::size_t>(k)].push_back(layerOf(heavyLayer(base, static_cast<std::uint32_t>(4 * k + j)), 250000));
+        c.set = fourCorners();
+        c.puck = true;
+      });
+    }
+    // The look-ahead's peak: 16 layers, 15 of them ties only (every step an alternative of its own) and one busy layer that plays, at about 1/128 of the weight. A step plays when that layer
+    // wins (about one step in 128), and its look-ahead then runs over the drawn ties, up to the cap of 63, a race over 16 layers at each: the worst step the design names (section 6).
+    addBlend("tie-heavy peak, 16 layers (15 of ties, one busy at 1/128)", bases[0], [](Scenario::BlendCfg& c, const UserPattern&) {
+      c.corners[0] = {layerOf(busyLayer(100, 100), 31250), layerOf(tieLayer(1), 322916), layerOf(tieLayer(2), 322917), layerOf(tieLayer(3), 322917)};
+      for (int k = 1; k < 4; ++k)
+        for (int j = 0; j < 4; ++j) c.corners[static_cast<std::size_t>(k)].push_back(layerOf(tieLayer(static_cast<std::uint32_t>(4 * k + j)), 250000));
+      c.set = fourCorners();
+    });
+  }
+#endif
 #endif
   return v;
 }
@@ -276,6 +411,9 @@ struct Feeder {
   std::vector<Event> evs;         // flat storage of the input events of the blocks filled so far
   std::vector<Block> blocks;
   std::vector<std::pair<std::size_t, std::size_t>> slice;
+#if ARP_BLEND
+  std::int64_t blockNo = 0;   // blocks filled so far: what the moving puck's weights are a function of
+#endif
   Feeder(const Scenario& s, int rate) : sc(s), sr(rate), idOf(static_cast<std::size_t>(std::max(0, s.keys) * std::max(1, s.refsPerKey)), 0) {
     for (int k = 0; k < 128; ++k) {
       bool held = false;
@@ -355,6 +493,22 @@ struct Feeder {
       Block& blk = blocks[static_cast<std::size_t>(b)];
       blk.n = n;
       blk.settings = sc.st;
+#if ARP_BLEND
+      if (sc.blend) {
+        const std::vector<SetEntry>& set = sc.blend->set;
+        blk.settings.setN = static_cast<std::int32_t>(set.size());
+        for (std::size_t i = 0; i < set.size(); ++i) blk.settings.set[i] = set[i];
+        if (sc.blend->puck) {   // the puck moves: a different split of 1,000,000 at every block, a pure function of the block number
+          std::int64_t w[kMaxSetEntries], sum = 0;
+          for (std::size_t i = 0; i < set.size(); ++i) { w[i] = 1 + mulberry32Once(static_cast<std::uint32_t>(blockNo * 4 + static_cast<std::int64_t>(i))) % 1000; sum += w[i]; }
+          std::int64_t left = 1000000;
+          for (std::size_t i = 0; i < set.size(); ++i) { w[i] = w[i] * 1000000 / sum; left -= w[i]; }
+          w[0] += left;
+          for (std::size_t i = 0; i < set.size(); ++i) blk.settings.set[i].weight = static_cast<std::int32_t>(w[i]);
+        }
+        ++blockNo;
+      }
+#endif
       blk.scale = sc.scale;
       blk.transport.playing = true;
       blk.transport.hasBeats = true;
@@ -414,6 +568,11 @@ Result measure(const Scenario& sc, int sr, int block, const Params& base, double
   auto core = std::make_unique<Core>();
   if (!core->prepare(sr, block)) { std::fprintf(stderr, "prepare(%d, %d) refused\n", sr, block); std::exit(2); }
   if (sc.user) core->setUserPattern(*sc.user);   // M3b: M3a built the user patterns of three scenarios (ratchet 4, 8 trigger lanes, the worst case) and never installed them
+#if ARP_BLEND
+  if (sc.blend)
+    for (int c = 0; c < kMaxCorners; ++c)
+      if (!sc.blend->corners[static_cast<std::size_t>(c)].empty()) core->setCornerPattern(c, sc.blend->corners[static_cast<std::size_t>(c)]);
+#endif
   Feeder f(sc, sr);
   const int warmBlocks = std::max(1, static_cast<int>(p.warmupSeconds * sr / block));
   const int repBlocks = std::max(1, static_cast<int>(p.secondsPerRep * sr / block));
@@ -540,7 +699,15 @@ void memoryFigure(bool& ok) {
   std::printf("sizeof(arp::Core) = %zu B  (%.1f KiB): every fixed table below lives INSIDE the object, so it is the worst case already;\n", sizeof(Core), static_cast<double>(sizeof(Core)) / 1024);
   std::printf("  place it on the heap or as a member of a long-lived object, not on a small stack.\n");
   std::size_t sum = 0;
+#if ARP_BLEND
+  // Under the blend flag the ONE triple buffer carries all four corners (userSlots_ does not exist), and the writer keeps its latest copy, the resolved set and its scratch.
+  MEM_ROW(cornerSlots_, "corner slots (triple buffer, 4 corners)");
+  std::printf("  %-34s %6d x %4zu B = %8zu B\n", "writer's latest corners", 1, sizeof(CornerSet), sizeof(CornerSet));
+  std::printf("  %-34s %6d x %4zu B = %8zu B\n", "resolved set + scratch", 1, sizeof(Core::res_) + sizeof(Core::prod_), sizeof(Core::res_) + sizeof(Core::prod_));
+  sum += sizeof(CornerSet) + sizeof(Core::res_) + sizeof(Core::prod_);
+#else
   MEM_ROW(userSlots_, "user pattern slots (triple buffer)");
+#endif
   MEM_ROW(chordRec_, "chord stage records (32 held keys)");
   MEM_ROW(chordNote_, "chord stage notes (by key 0..127)");
   MEM_ROW(chordSet_, "chord set H' (distinct keys 0..127)");
@@ -654,19 +821,20 @@ int main(int argc, char** argv) {
   }
 
   const auto isInput = [](const Row& r) { return !r.family.empty(); };   // D-032: the scenarios that add dense incoming notes to a load
+  const auto isBlend = [](const Row& r) { return r.name.rfind("BLEND ", 0) == 0; };   // the blend family (ARP_BLEND builds only): reported below, never mixed into the settings-only summary
   std::printf("\n== summary: worst scenario per sample rate (mean %%core, then x4 against the %.0f %% slice; max over block sizes 16/32/64/128/512) ==\n", kBudgetPct);
   for (int sr : rates) {
     const Row* worst = nullptr;
     const Row* worstTypical = nullptr;
     for (const Row& r : rows) {
-      if (r.sr != sr || isInput(r)) continue;   // the settings-only scenarios here; the input families have their own lines below
+      if (r.sr != sr || isInput(r) || isBlend(r)) continue;   // the settings-only scenarios here; the input families have their own lines below
       if (!worst || r.r.pctCore > worst->r.pctCore) worst = &r;
       if (r.name.rfind("WORST CASE", 0) != 0 && (!worstTypical || r.r.pctCore > worstTypical->r.pctCore)) worstTypical = &r;
     }
     if (!worst) continue;   // (--only picked input families alone)
     std::printf("  %6d Hz  heaviest scenario built from settings alone: %.4f %% of a core, x4 = %.4f %%  [%s, block %d]  -> %s the %.0f %% slice\n", sr, worst->r.pctCore, worst->r.derated, worst->name.c_str(), worst->block, worst->r.derated <= kBudgetPct ? "WITHIN" : "OVER", kBudgetPct);
     int over = 0, total = 0;
-    for (const Row& r : rows) if (r.sr == sr && !isInput(r)) { ++total; over += r.r.derated > kBudgetPct; }
+    for (const Row& r : rows) if (r.sr == sr && !isInput(r) && !isBlend(r)) { ++total; over += r.r.derated > kBudgetPct; }
     std::printf("            configurations over the %.0f %% slice after x4: %d of %d (every settings-only scenario x every block size)\n", kBudgetPct, over, total);
     if (worstTypical) std::printf("            heaviest excluding the deliberate worst cases: %.4f %%, x4 = %.4f %%  [%s, block %d]  -> %s\n", worstTypical->r.pctCore, worstTypical->r.derated, worstTypical->name.c_str(), worstTypical->block, worstTypical->r.derated <= kBudgetPct ? "WITHIN" : "OVER");
   }
@@ -709,6 +877,26 @@ int main(int argc, char** argv) {
     for (const Row& r : rows) if (r.sr == 48000 && r.block == 128 && r.name.rfind("WORST CASE for events", 0) == 0) w = &r;
     if (w && w->r.nsPerEvent > 0)
       std::printf("  events: the deliberate worst case costs %.0f ns per output event at 48 kHz / 128; the %.0f %% slice at x%.0f is %.2f %% of this core = about %.0f output events per second at that cost\n", w->r.nsPerEvent, kBudgetPct, kDerate, kBudgetPct / kDerate, kBudgetPct / kDerate / 100 * 1e9 / w->r.nsPerEvent);
+  }
+  {   // the blend family: per scenario and sample rate, the worst block size's AVERAGE (mean %core and its x4) and PEAK (the slowest single process() call, raw and as a share of that block's real-time duration)
+    std::vector<std::string> names;
+    for (const Row& r : rows) if (isBlend(r) && std::find(names.begin(), names.end(), r.name) == names.end()) names.push_back(r.name);
+    if (!names.empty()) {
+      std::printf("\n== blend family (ARP_BLEND): per scenario and sample rate, over block sizes 16/32/64/128/512: the highest mean (%%core, x4) and the slowest single call (ns, and %% of its block's duration; wall time only: with --cpu-time the peak is CPU time and a preempted call reads short) ==\n");
+      for (const std::string& n : names) {
+        std::printf("  %s\n", n.c_str());
+        for (int sr : rates) {
+          const Row* mean = nullptr;
+          const Row* peak = nullptr;
+          for (const Row& r : rows) {
+            if (r.name != n || r.sr != sr) continue;
+            if (!mean || r.r.pctCore > mean->r.pctCore) mean = &r;
+            if (!peak || r.r.worstDeadline > peak->r.worstDeadline) peak = &r;
+          }
+          if (mean && peak) std::printf("    %6d Hz  mean %.4f %% of a core, x4 = %.4f %% (block %d);  peak call %.0f ns = %.3f %% of its block (block %d, p99 %.3f %%)\n", sr, mean->r.pctCore, mean->r.derated, mean->block, peak->r.worst, peak->r.worstDeadline, peak->block, peak->r.p99Deadline);
+        }
+      }
+    }
   }
   double maxP99 = 0, maxWorst = 0;
   for (const Row& r : rows) { maxP99 = std::max(maxP99, r.r.p99Deadline); maxWorst = std::max(maxWorst, r.r.worstDeadline); }

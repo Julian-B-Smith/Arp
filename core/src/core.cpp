@@ -141,6 +141,30 @@ UserPattern validated(const UserPattern& in) {
   return v;
 }
 
+#if ARP_BLEND
+// A validated user pattern as an inline layer with `share`, packed. Off the audio thread (setUserPattern / setCornerPattern, the constructor).
+StoredLayer inlineLayer(const UserPattern& v, std::int32_t share) {
+  StoredLayer l;
+  l.bank = -1;
+  l.share = share;
+  std::array<PatternStep, kMaxUserSteps> steps;
+  for (int i = 0; i < v.length; ++i) steps[static_cast<std::size_t>(i)] = v.steps[i];
+  l.body = makeBody(v.length, v.stepSize, v.stepUnit, steps.data());
+  return l;
+}
+// Every corner one plain layer at 100 %: what a core that never saw a write holds, and what setUserPattern writes to all four.
+CornerSet cornersOf(const UserPattern& v) {
+  CornerSet c;
+  const StoredLayer l = inlineLayer(v, kShareOne);
+  for (StoredCorner& k : c.corner) {
+    k.n = 1;
+    k.layer[0] = l;
+  }
+  return c;
+}
+CornerSet defaultCorners() { return cornersOf(validated(UserPattern{})); }
+#endif
+
 // SPEC 1.1 order at one offset: offs, Panic, ons, triggers, pass-through.
 int rankOf(EventType t) {
   switch (t) {
@@ -179,6 +203,10 @@ Core::Core(const Caps& caps) : caps_(caps) {
   caps_.pending = static_cast<int>(clampi(caps_.pending, 1, kMaxPending));
   if (caps_.events < 0) caps_.events = 0;
   resetSounding();
+#if ARP_BLEND
+  latestCorners_ = defaultCorners();   // before any write every corner is one plain default pattern: what UserPattern{} is without the flag
+  for (CornerSet& c : cornerSlots_) c = latestCorners_;
+#endif
 }
 
 bool Core::prepare(int sampleRate, int maxBlock) {
@@ -208,7 +236,11 @@ bool Core::prepare(int sampleRate, int maxBlock) {
 #ifdef ARP_PLANTS
   if (plants.prepareResetsUser) {   // plant: the user pattern is "runtime state" and prepare() wipes it
     latest_ = UserPattern{};
+#if ARP_BLEND
+    cornerSlots_[static_cast<std::size_t>(r_)] = defaultCorners();
+#else
     userSlots_[static_cast<std::size_t>(r_)] = UserPattern{};
+#endif
     mid_.store(mid_.load() & 3);
   }
 #endif
@@ -251,6 +283,11 @@ void Core::resetState() {
   exhausted_ = false;
   lastC_ = 0;
   hasLastC_ = false;
+#if ARP_BLEND
+  blendDirty_ = true;
+  cHigh_ = 0;
+  if (!ARP_PLANT(holdKeepsReset)) holdOn_ = false;
+#endif
   chordRecN_ = 0;
   for (ChordNote& n : chordNote_) n = ChordNote{};
   chordSetN_ = 0;
@@ -358,6 +395,17 @@ void Core::setUserPattern(const UserPattern& p) {
   if (plants.userFirstWins && (mid_.load(std::memory_order_acquire) & kFresh)) return;   // plant: a write is dropped while an earlier one is unconsumed
 #endif
   latest_ = v;
+#if ARP_BLEND
+  latestCorners_ = cornersOf(v);   // all four corners as one plain layer
+#ifdef ARP_PLANTS
+  if (plants.swapMidStep) {   // plant: write the READER's slot in place, so an edit can land in the middle of a block
+    cornerSlots_[static_cast<std::size_t>(r_)] = latestCorners_;
+    blendDirty_ = true;   // the resolved layers were built from the slot as it stood: the torn write must reach them
+    return;
+  }
+#endif
+  publishCorners();
+#else
 #ifdef ARP_PLANTS
   if (plants.swapMidStep) {   // plant: write the READER's slot in place, so an edit can land in the middle of a block
     userSlots_[static_cast<std::size_t>(r_)] = v;
@@ -366,7 +414,50 @@ void Core::setUserPattern(const UserPattern& p) {
 #endif
   userSlots_[static_cast<std::size_t>(w_)] = v;
   w_ = mid_.exchange(w_ | kFresh, std::memory_order_acq_rel) & 3;
+#endif
 }
+
+#if ARP_BLEND
+// The writer side of the one triple buffer, for the blend: fill the writer's private slot with the latest copy of all four corners, then ONE atomic
+// exchange hands it over as fresh (setUserPattern's protocol: no lock, no tearing, the latest write wins).
+void Core::publishCorners() {
+  cornerSlots_[static_cast<std::size_t>(w_)] = latestCorners_;
+  w_ = mid_.exchange(w_ | kFresh, std::memory_order_acq_rel) & 3;
+}
+
+void Core::setCornerPattern(int corner, std::span<const CornerLayer> layers) {
+  if (corner < 0 || corner >= kMaxCorners) return;
+#ifdef ARP_PLANTS
+  if (plants.userFirstWins && (mid_.load(std::memory_order_acquire) & kFresh)) return;
+#endif
+  StoredCorner& c = latestCorners_.corner[corner];
+  StoredCorner fresh;
+  std::int64_t prod[kMaxCornerLayers];
+  std::int64_t total = 0;
+  for (const CornerLayer& in : layers) {
+    if (fresh.n >= kMaxCornerLayers || in.share <= 0) continue;   // a layer with no share never plays: dropped, as the operator would
+    StoredLayer& l = fresh.layer[fresh.n];
+    if (in.pattern < Pattern::User) {
+      l = StoredLayer{};
+      l.bank = static_cast<std::int8_t>(in.pattern);   // the bank is indexed by the enum (static_assert at the top of this file)
+    } else {
+      l = inlineLayer(validated(in.user), 0);
+    }
+    prod[fresh.n] = in.share;
+    total += in.share;
+    ++fresh.n;
+  }
+  if (fresh.n == 0) {
+    c = cornersOf(validated(UserPattern{})).corner[0];
+  } else {
+    std::int32_t share[kMaxCornerLayers];
+    roundShares(prod, fresh.n, total, share);   // rescaled to sum to exactly 1,000,000 (a no-op for shares that already do)
+    for (int i = 0; i < fresh.n; ++i) fresh.layer[i].share = share[i];
+    c = fresh;
+  }
+  publishCorners();
+}
+#endif
 
 // ------------------------------------------------------------------------------------------ time
 
@@ -452,6 +543,9 @@ void Core::edge() {
   // Plants: edgeResetsCountWhileEmpty (resets the count anyway); edgeRevivesWhileEmpty (the M2 behaviour: resets the count AND clears `exhausted`; clearing the flag alone
   // would be re-latched at once, the count still being spent).
   if (refN_ > 0 || ARP_PLANT(edgeResetsCountWhileEmpty) || ARP_PLANT(edgeRevivesWhileEmpty)) repeatSteps_ = 0;
+#if ARP_BLEND
+  if (refN_ > 0 || ARP_PLANT(edgeResetsCountWhileEmpty) || ARP_PLANT(edgeRevivesWhileEmpty)) { if (!ARP_PLANT(blendKeepsHighWaterAtEdge)) cHigh_ = 0; }   // design 4.6: the repeat high-water mark clears wherever the count resets
+#endif
   if (refN_ > 0 || ARP_PLANT(edgeRevivesWhileEmpty)) exhausted_ = false;
   active_.rate = S_.rate;   // SPEC-GAP: the rate is adopted immediately at an edge (13.8)
   L_ = curL();
@@ -466,6 +560,11 @@ void Core::edge() {
 // m := 0 at every anchor (SPEC 4.5, H8). Restart `chord` anchors only if an anchor already
 // exists or keys are held (SPEC 13.5): steps run only once there is a reason to play.
 void Core::reanchor(std::int32_t s, bool resetEvaluated) {
+#if ARP_BLEND
+  // Design 4.4: every anchor clears the tie hold, since its deadline is an absolute step of the numbering this anchor ends. edge() (a transport edge, a
+  // loop wrap, a jump, a clock or mode switch) and the arp's switch-on both end here, so this ONE site is "transport edge" and "re-anchor".
+  if (!ARP_PLANT(holdKeepsReanchor)) holdOn_ = false;
+#endif
   if (resetEvaluated || !hasLastEvaluated_) {
     lastEvaluated_ = kAtOrAfter(posAt(s)) - 1;
     hasLastEvaluated_ = true;
@@ -550,6 +649,9 @@ EventSpan Core::process(const Block& b) {
   if (mid_.load(std::memory_order_acquire) & kFresh) {
     r_ = mid_.exchange(r_, std::memory_order_acq_rel) & 3;
     ++counters_.rows[17];
+#if ARP_BLEND
+    blendDirty_ = true;   // the resolved layers point into the slot just handed back
+#endif
   }
   // SPEC 2.6: in time mode a tick is one microsecond (D = sr, inc = 10^6 per sample) and the host's tempo, position and
   // transport are ignored. Switching mode changes the unit of every stored position, so it is a clock switch (T6 / T19).
@@ -637,6 +739,9 @@ EventSpan Core::process(const Block& b) {
   }
   if (arpNow != enabled_) {
     if (!arpNow) {
+#if ARP_BLEND
+      if (!ARP_PLANT(holdKeepsArpOff)) holdOn_ = false;   // design 4.4
+#endif
       if (modOn) {   // the arp alone off: its notes end and its pending queue clears; chord notes are untouched (SPEC 14, T21)
         if (soundN_ - chordSoundN_ > 0) ++counters_.rows[4];
         if (ARP_PLANT(arpToggleEndsChord)) releaseAll(0); else releaseArp(0);
@@ -994,6 +1099,9 @@ void Core::input(const Event& e, std::int32_t s) {
       if (ARP_PLANT(edgeResetsCountWhileEmpty) || ARP_PLANT(edgeRevivesWhileEmpty)) repeatSteps_ = 0;
       if (ARP_PLANT(edgeRevivesWhileEmpty)) exhausted_ = false;
       clearRefs();
+#if ARP_BLEND
+      if (!ARP_PLANT(holdKeepsPanic)) holdOn_ = false;   // design 4.4
+#endif
       ++refsVer_;   // H lost every key
       ignoredN_ = 0;
       pedalDown_ = false;
@@ -1070,6 +1178,12 @@ void Core::noteOn(const Event& e, std::int32_t s) {
   if (gestureStart || (addsKey && !ARP_PLANT(onlyGestureResets))) {
     repeatSteps_ = 0;
     exhausted_ = false;
+#if ARP_BLEND
+    // Design 4.4 and 4.6: the same revive clears the tie hold and the repeat high-water mark. A gesture start always adds a key (the only way a press is not
+    // one is a latched key, which a start under replace has already dropped), so this one site is "gesture start" and "key-adding revive" both.
+    if (!ARP_PLANT(blendKeepsHighWaterAtRevive)) cHigh_ = 0;
+    if (!ARP_PLANT(holdKeepsRevive)) holdOn_ = false;
+#endif
   }
   if (gestureStart) gesture(s);
 }
@@ -1203,6 +1317,9 @@ void Core::visit(std::int32_t so) {
 
 // T15: the new grid anchors at the first new-grid step at or after the old step's grid tick (SPEC 13.8).
 void Core::switchRate(std::int64_t kAbs, std::int32_t so) {
+#if ARP_BLEND
+  if (!ARP_PLANT(holdKeepsRateSwitch)) holdOn_ = false;   // design 4.4: the new grid renumbers the steps
+#endif
   switchTouch(so);
   const std::int64_t oldTick = kAbs * L_;
   active_.rate = S_.rate;
@@ -1247,6 +1364,9 @@ void Core::adopt(std::int32_t so) {
   // bar grid (evalStep, since lastBar_ is cleared) and m := 0. Into free: anchorK := 0, m := 0. Into chord: the anchor is kept until
   // the next gesture start. Inert in time mode (there are no bars in time).
   if (!timeMode_ && t.restart != active_.restart) {
+#if ARP_BLEND
+    if (!ARP_PLANT(holdKeepsRestartAdopt)) holdOn_ = false;   // design 4.4
+#endif
     if (t.restart == Restart::Chord) {
       if (ARP_PLANT(restartMorphReanchors)) { anchorK_ = lastEvaluated_; hasAnchor_ = true; m_ = 0; }   // plant: re-anchors although SPEC 9 keeps the anchor
     } else {
@@ -1259,6 +1379,10 @@ void Core::adopt(std::int32_t so) {
     }
   }
   switchTouch(so);
+#if ARP_BLEND
+  if (t.pattern != active_.pattern || t.setN != active_.setN) blendDirty_ = true;
+  else for (int i = 0; i < t.setN && i < kMaxSetEntries; ++i) if (!(t.set[i] == active_.set[i])) blendDirty_ = true;
+#endif
   active_ = t;
 }
 
@@ -1369,10 +1493,20 @@ void Core::evalStep(std::int64_t kAbs, std::int32_t so) {
   const std::int64_t L = L_, D = D_;
   const Settings& a = active_;
   // -- the pattern: a bank entry, or the user pattern as it stood when this block began
+#if ARP_BLEND
+  // With the blend: the resolved set. `multi` = two or more layers survive the merge, and the step below is DRAWN from their alternatives (drawAlt); with one
+  // layer (or no set, or a bank pattern) the plain path runs on that pattern exactly as without the flag.
+  const bool multi = prepareBlend();
+  const PatternStep* steps = nullptr;
+  std::int64_t plen = 1, pSize = 12;
+  StepUnit pUnit = StepUnit::Semitones;
+  if (!multi) activePattern(steps, plen, pSize, pUnit);
+#else
   const PatternStep* steps;
   std::int64_t plen, pSize;
   StepUnit pUnit;
   activePattern(steps, plen, pSize, pUnit);
+#endif
   if (ARP_PLANT(stepSizeIgnored)) { pSize = 12; pUnit = StepUnit::Semitones; }
   if (ARP_PLANT(stepOffsetReadsGlobal)) { pSize = a.stepSize; pUnit = a.stepUnit; }
   // SPEC 4.5: the anchor. `bar`: the first grid step at or after each bar start, m := 0 there. `free`: tick 0 of the active clock.
@@ -1385,12 +1519,30 @@ void Core::evalStep(std::int64_t kAbs, std::int32_t so) {
       hasLastBar_ = true;
       anchorK_ = cdiv(barPhase_ + b * barTicks_, L);
       m_ = 0;
+#if ARP_BLEND
+      if (!ARP_PLANT(holdKeepsBarAnchor)) holdOn_ = false;   // design 4.4
+#endif
     }
   } else if (rs == Restart::Free) {
     anchorK_ = 0;
   }
   const std::int64_t k = kAbs - anchorK_, j = mod(k, plen);
+#if ARP_BLEND
+  // The drawn alternative d steps on (design 4.1, 4.2): each layer's step at (k + d) mod its OWN length, merged by content, one drawn on lane 5 at the grid's
+  // step kAbs + d (never the block's: plant blendDrawFromBlock takes the offset in the block). Its `step` is already the pitch offset, read with a size of 1.
+  const auto drawAt = [&](std::int64_t d) { return drawAlt(k + d, ARP_PLANT(blendDrawFromBlock) ? static_cast<std::int64_t>(so) + d : kAbs + d); };
+  Drawn d0;
+  int altsSeen = 1;   // the most alternatives any step of this note's span offered (design 4.4: what arms the hold)
+  if (multi) {
+    d0 = drawAt(0);
+    altsSeen = ARP_PLANT(blendHoldTiedOnly) ? 1 : d0.alts;
+    pSize = 1;
+    pUnit = d0.unit;
+  }
+  const PatternStep st = multi ? d0.s : steps[j];
+#else
   const PatternStep st = steps[j];
+#endif
   HeldKey E[kMaxArpKeys];
   const int e = heldForArp(E);   // H': the chord set when the chord stage is on, else the held keys (SPEC 14)
   // SPEC 5.1: on-times anchor at kAbs * L (never k * L); swing parity comes from kAbs. `swing` is latched per step PAIR (E6, visit()): span(2j) and
@@ -1414,11 +1566,22 @@ void Core::evalStep(std::int64_t kAbs, std::int32_t so) {
   // out whenever keys are held, whatever `repeats` is, so a repeats morph after release never reads the cycle length of an older gesture.
   // Plant repeatsPauseWhileEmpty: no check while H' is empty (the M2b behaviour).
   if (e > 0) {
+#if ARP_BLEND
+    lastC_ = multi ? blendCycle(e) : cycleLength(steps, plen, e);
+    if (multi && !ARP_PLANT(blendDropHighWater)) cHigh_ = std::max(cHigh_, lastC_);   // design 4.6: folds in at evaluated steps only
+#else
     lastC_ = cycleLength(steps, plen, e);
+#endif
     hasLastC_ = true;
   }
   if (a.repeats > 0 && (e > 0 || (hasLastC_ && !ARP_PLANT(repeatsPauseWhileEmpty))) && !ARP_PLANT(repeatsNeverStop) && (!exhausted_ || ARP_PLANT(morphRevives))) {
+#if ARP_BLEND
+    // D-054: the count never shrinks until the next gesture. cHigh_ only builds while a blend plays, so a gesture that never blended counts exactly as today,
+    // and one that blended keeps its mark when the set collapses to one layer. (Plant blendHighWaterOnlyMulti: the mark is tested only while two or more layers play.)
+    const bool spent = repeatSteps_ >= a.repeats * ((multi || !ARP_PLANT(blendHighWaterOnlyMulti)) ? std::max(cHigh_, lastC_) : lastC_);
+#else
     const bool spent = repeatSteps_ >= a.repeats * lastC_;
+#endif
     if (spent && !exhausted_) ++counters_.rows[20];   // T20: the repeats ran out
     exhausted_ = spent;
   }
@@ -1438,7 +1601,18 @@ void Core::evalStep(std::int64_t kAbs, std::int32_t so) {
   const bool fires = ARP_PLANT(probLE) ? dv <= static_cast<std::uint32_t>(st.prob) : dv < static_cast<std::uint32_t>(st.prob);
   auto trigger = [&]() { if (fires && st.trig > 0) queueTrigger(I128::mul(on0, D), st.trig, ord); };   // at the FIRST on, once per step (SPEC 8)
 
+#if ARP_BLEND
+  // Design 4.4: while a hold lasts every step is a tie, whatever is drawn (the note that looked ahead promised its tail to the end of the span); it still
+  // reads the drawn alternative for prob and trig. A tie outside a hold is a rest, as it always was.
+  bool held = false;
+  if (holdOn_ && (multi || !ARP_PLANT(blendHoldIgnoredOnSingle))) {
+    if (kAbs <= holdUntilK_) held = true;
+    else holdOn_ = false;
+  }
+  if ((st.tie || held) && !ARP_PLANT(tieAtTieStep)) {
+#else
   if (st.tie && !ARP_PLANT(tieAtTieStep)) {
+#endif
     trigger();   // 2. a tie step plays no note and leaves m alone: the tie was honoured by look-ahead at the step that played
   } else if (st.on && fires && e > 0) {
     rec.played = true;
@@ -1553,6 +1727,25 @@ void Core::evalStep(std::int64_t kAbs, std::int32_t so) {
     }
     // -- SPEC 5.2: ties by look-ahead: the consecutive tie steps after this one, cyclic, at most length - 1, ignoring prob
     std::int64_t t = 0;
+#if ARP_BLEND
+    std::int32_t tailGate = 0;   // multi: the gate of the last tied step as DRAWN (a flattened pattern has no source to read)
+    if (multi) {
+      // Design 4.4: look-ahead follows the draw, capped at 63. If the note then has a tail across steps that offered a choice, it takes a hold to the end of
+      // the span, so a later draw (the set moved) cannot play a second note over it. A single pattern never offers a choice, so it never arms one.
+      if (!ARP_PLANT(tieAtTieStep))
+        while (t < kMaxLookAhead) {
+          const Drawn nx = drawAt(1 + t);
+          if (!nx.s.tie) break;
+          altsSeen = std::max(altsSeen, nx.alts);
+          tailGate = nx.s.gate;
+          ++t;
+        }
+      if (t > 0 && altsSeen >= 2 && !ARP_PLANT(blendNoHold)) {
+        holdOn_ = true;
+        holdUntilK_ = kAbs + t;
+      }
+    } else
+#endif
     if (!ARP_PLANT(tieAtTieStep)) while (t < plen - 1 && steps[mod(j + 1 + t, plen)].tie) ++t;
     if (t > 0) ++counters_.rows[12];
     // -- ratchets: sub-note i starts at on + fdiv(i * span, r); the length is floored first, then gated
@@ -1577,7 +1770,11 @@ void Core::evalStep(std::int64_t kAbs, std::int32_t so) {
       if (tied) {
         const std::int64_t x = kAbs + t, sp = onTick(x + 1) - onTick(x);
         tailOn = onTick(x);
+#if ARP_BLEND
+        tail0 = std::max<std::int64_t>(1, fdiv(sp * gate * (multi ? (ARP_PLANT(blendTailGateOwn) ? st.gate : tailGate) : steps[mod(j + t, plen)].gate), 10000));
+#else
         tail0 = std::max<std::int64_t>(1, fdiv(sp * gate * steps[mod(j + t, plen)].gate, 10000));
+#endif
       }
       if (rnd) {   // the sub-note's draws, all its notes at once (the plant timeInDraw keeps its stateful per-draw path)
         const auto xTerm = static_cast<std::uint32_t>(xStep + i * 256) * kDrawX;
@@ -1658,10 +1855,16 @@ void Core::dropSpilledSubnotes(std::int64_t on0) {
 
 // The step pattern in force: a bank entry, or the user pattern as it stood when this block began (SPEC 4.6).
 void Core::activePattern(const PatternStep*& steps, std::int64_t& plen, std::int64_t& pSize, StepUnit& pUnit) const {
+#if ARP_BLEND
+  if (usesResolved()) {   // the caller has prepared the blend and found ONE layer: it is in `single`, unpacked (a bank pattern keeps reading kBank below)
+    steps = res_.single.data(); plen = res_.singleLen; pSize = res_.singleSize; pUnit = res_.singleUnit;
+  } else {
+#else
   if (active_.pattern == Pattern::User) {
     const UserPattern& u = userSlots_[static_cast<std::size_t>(r_)];
     steps = u.steps; plen = u.length; pSize = u.stepSize; pUnit = u.stepUnit;
   } else {
+#endif
     const std::size_t bi = static_cast<std::size_t>(active_.pattern) < static_cast<std::size_t>(kBankCount) ? static_cast<std::size_t>(active_.pattern) : 0;
     steps = kBank[bi].steps; plen = kBank[bi].length; pSize = kBank[bi].stepSize; pUnit = kBank[bi].stepUnit;
   }
@@ -1683,6 +1886,13 @@ void Core::updateCycle() {
   if (ARP_PLANT(cOnlyAtStep)) return;
   const int e = heldCountForArp();   // (only the count is read: building H' for it copied up to 128 keys at every input sample)
   if (e == 0) return;
+#if ARP_BLEND
+  if (prepareBlend()) {   // two or more layers: C is the largest of theirs (the high-water mark folds in at evaluated steps only, evalStep)
+    lastC_ = blendCycle(e);
+    hasLastC_ = true;
+    return;
+  }
+#endif
   const PatternStep* steps;
   std::int64_t plen, pSize;
   StepUnit pUnit;
@@ -1690,6 +1900,189 @@ void Core::updateCycle() {
   lastC_ = cycleLength(steps, plen, e);
   hasLastC_ = true;
 }
+
+#if ARP_BLEND
+// ------------------------------------------------------------------------------------------ the blend (docs/design/morph-blend.md, build notes of section 8)
+
+bool Core::prepareBlend() {
+  if (!usesResolved()) return false;
+  if (blendDirty_) resolveBlend();
+  return res_.n > 1;
+}
+
+// The operator (design 4.1), on the audio thread, bounded: stack at most 4 entries x 16 layers = 64, each with weight x share as an exact 64-bit product;
+// order them canonically (by the layer's content fold: the order of the set, of the entries and of the layers inside a corner never matters, which is what
+// makes a set of corners equal the one corner that holds the same layers); merge identical layers; round to millionths ONCE by largest remainder; drop
+// what rounds to nothing (weight 0 is skipped: such a layer never wins and must not count as an alternative). Nothing here allocates: `res_` and `prod_`
+// are Core members. Runs at an evaluated step after the set, `pattern` or the corner buffer changed, never per block and never mid-step.
+void Core::resolveBlend() {
+  blendDirty_ = false;
+  cycPn_ = -1;
+  const Settings& a = active_;
+  const CornerSet& cs = cornerSlots_[static_cast<std::size_t>(r_)];
+  RLayer* const L = res_.layer.data();
+  std::int64_t* const prod = prod_.data();
+  int m = 0;
+  std::int64_t total = 0;
+  auto stack = [&](const LayerBody& b, std::int32_t share, std::int64_t w, std::int32_t origin) {
+    RLayer& r = L[m];
+    r.steps = b.steps;
+    r.keys = b.keys;
+    r.len = b.len;
+    r.stepSize = b.stepSize;
+    r.unit = b.unit;
+    r.plays = b.plays;
+    r.fold = b.fold;
+    r.share = 0;
+    r.origin = origin;
+    prod[m] = w * share;
+    total += prod[m];
+    ++m;
+  };
+  auto addEntry = [&](Pattern p, std::int32_t corner, std::int64_t w) {
+    w = clampi(w, 0, kShareOne);
+    if (w == 0) {
+      if (!ARP_PLANT(blendZeroWeightCounts)) return;   // weight 0 is skipped (design 4.2)
+      w = kShareOne;
+    }
+    if (p == Pattern::User) {
+      const int c = ARP_PLANT(blendCornerIgnored) ? 0 : static_cast<int>(clampi(corner, 0, kMaxCorners - 1));
+      const StoredCorner& sc = cs.corner[c];
+      for (int i = 0; i < sc.n; ++i) {
+        const StoredLayer& sl = sc.layer[i];
+        stack(sl.bank >= 0 ? kBankBodies[static_cast<std::size_t>(sl.bank)] : sl.body, sl.share, w, c);
+      }
+    } else {
+      std::size_t bi = static_cast<std::size_t>(p) < static_cast<std::size_t>(kBankCount) ? static_cast<std::size_t>(p) : 0;   // as activePattern: a corrupt id reads the first
+      if (ARP_PLANT(blendSetOffByOne)) bi = (bi + 1) % static_cast<std::size_t>(kBankCount);
+      stack(kBankBodies[bi], kShareOne, w, kMaxCorners + static_cast<std::int32_t>(bi));
+    }
+  };
+  const int entries = static_cast<int>(clampi(a.setN, 0, kMaxSetEntries));
+  for (int i = 0; i < entries; ++i) addEntry(a.set[i].pattern, a.set[i].corner, a.set[i].weight);
+  if (total <= 0) {   // no set, or a set with no weight at all: today's path, `pattern` and (for `user`) the plain user pattern, which is corner 0
+    m = 0;
+    total = 0;
+    addEntry(a.pattern, 0, kShareOne);
+  }
+  // canonical order: a stable insertion sort by fold (equal folds keep the order they were stacked in)
+  for (int i = 1; i < m && !ARP_PLANT(blendNoSort); ++i) {
+    const RLayer r = L[i];
+    const std::int64_t pr = prod[i];
+    int j = i;
+    while (j > 0 && L[j - 1].fold > r.fold) { L[j] = L[j - 1]; prod[j] = prod[j - 1]; --j; }
+    L[j] = r;
+    prod[j] = pr;
+  }
+  // merge identical layers (same fold, then the same length, step size, unit and steps): their products add. The run of equal folds is searched backwards.
+  int w = 0;
+  for (int i = 0; i < m; ++i) {
+    int into = -1;
+    for (int q = w - 1; !ARP_PLANT(blendNoMerge) && q >= 0 && L[q].fold == L[i].fold && into < 0; --q) {
+      bool same = L[q].len == L[i].len && L[q].stepSize == L[i].stepSize && L[q].unit == L[i].unit;
+      for (int x = 0; same && x < L[i].len; ++x) same = L[q].steps[x] == L[i].steps[x];
+      if (same) into = q;
+    }
+    if (into >= 0) {
+      prod[into] += prod[i];
+    } else {
+      if (w != i) { L[w] = L[i]; prod[w] = prod[i]; }
+      ++w;
+    }
+  }
+  m = w;
+  std::int32_t share[kMaxBlendLayers];
+  roundShares(prod, m, total, share);
+  if (ARP_PLANT(blendFloorShares)) for (int i = 0; i < m; ++i) share[i] = static_cast<std::int32_t>(prod[i] * kShareOne / total);   // plant: no largest remainder
+  w = 0;
+  for (int i = 0; i < m; ++i) {
+    std::int32_t sh = share[i];
+    if (sh == 0) {   // rounds to nothing: skipped (a plant reads it as a full weight)
+      if (!ARP_PLANT(blendZeroWeightCounts)) continue;
+      sh = kShareOne;
+    }
+    L[w] = L[i];
+    L[w].share = sh;
+    ++w;
+  }
+  res_.n = w;
+  if (w == 1) {   // the plain path reads PatternSteps: unpack the one layer (at most 16 steps), once
+    const RLayer& r = L[0];
+    for (int i = 0; i < r.len; ++i) res_.single[static_cast<std::size_t>(i)] = unpack(r.steps[i]);
+    res_.singleLen = r.len;
+    res_.singleSize = r.stepSize;
+    res_.singleUnit = r.unit;
+  }
+}
+
+// SPEC 4.8's cycle length for the blend (design 4.6): the largest of the layers' own, each as cycleLength would work it out for that layer alone. The
+// layers' `plays` are static, so the result is a function of the order period x passes alone and is kept until the set resolves again.
+std::int64_t Core::blendCycle(int e) {
+  const std::int64_t pn = periodOf(active_.order, e, ARP_PLANT(orderTables)) * (active_.steps + 1);
+  if (pn != cycPn_) {
+    std::int64_t best = 1;
+    for (int i = 0; i < res_.n; ++i) {
+      const RLayer& r = res_.layer[static_cast<std::size_t>(i)];
+      const std::int64_t c = ARP_PLANT(repeatsCountPatternPasses) ? r.len : r.plays > 0 ? r.len * (pn / std::gcd(pn, static_cast<std::int64_t>(r.plays))) : r.len;
+      best = std::max(best, c);
+    }
+    cycPn_ = pn;
+    cycC_ = best;
+  }
+  return cycC_;
+}
+
+// The race (design 4.1, 4.2): at step `k` (the position, kAbs - anchor) every layer offers ITS step at k mod its own length; offers with the same content
+// merge, their shares adding raw (no per-step renormalising), so what a stack of layers saved as one pattern offers is what the live set offers. One
+// alternative left: no draw at all. Else each alternative draws on lane 5, keyed by its CONTENT (never by corner), x = the grid step xAbs; E comes from the
+// 4096-entry table, the lowest E / weight wins (E_a * w_b < E_b * w_a, in 64 bits: under 2^44), a tie goes to the lower content key, then to the earlier
+// alternative. An exponential race, so each wins with a chance equal to its share of the weight.
+Core::Drawn Core::drawAlt(std::int64_t k, std::int64_t xAbs) const {
+  struct Alt { Canon c; std::uint32_t key, dkey; std::int64_t w; };
+  Alt alts[kMaxBlendLayers];
+  int na = 0;
+  for (int l = 0; l < res_.n; ++l) {
+    const RLayer& r = res_.layer[static_cast<std::size_t>(l)];
+    const auto i = static_cast<std::size_t>(mod(k, r.len));
+    const std::uint32_t key = r.keys[i];
+    Canon c;
+    bool haveC = false;
+    int into = -1;
+    for (int q = 0; q < na && into < 0; ++q) {
+      if (alts[q].key != key) continue;
+      if (!haveC) { c = canonOf(r.steps[i], r.stepSize, r.unit); haveC = true; }
+      if (alts[q].c == c) into = q;   // the same key is not the same content: only an equal Canon merges
+    }
+    if (into >= 0) {
+      alts[into].w += r.share;
+    } else {
+      if (!haveC) c = canonOf(r.steps[i], r.stepSize, r.unit);
+      alts[na++] = Alt{c, key, ARP_PLANT(blendKeyByCorner) ? static_cast<std::uint32_t>(r.origin) : key, r.share};
+    }
+  }
+  int best = 0;
+  if (na > 1) {
+    const std::uint32_t base = drawBase(active_.seed, 5, ARP_PLANT(drawIgnoresEpoch) ? 0u : epoch_);
+    const std::uint32_t xTerm = static_cast<std::uint32_t>(xAbs) * kDrawX;
+    std::uint64_t bestE = 0;
+    best = -1;
+    for (int q = 0; q < na; ++q) {
+      if (alts[q].w <= 0) continue;
+      const std::uint64_t E = kBlendE[drawWith(base, xTerm ^ mulberry32Once(alts[q].dkey)) >> 20];
+      if (best < 0) { best = q; bestE = E; continue; }
+      const auto wq = static_cast<std::uint64_t>(alts[q].w), wb = static_cast<std::uint64_t>(alts[best].w);
+      const std::uint64_t lhs = ARP_PLANT(blendInvertWeight) ? E * wq : E * wb, rhs = ARP_PLANT(blendInvertWeight) ? bestE * wb : bestE * wq;
+      if (lhs < rhs || (lhs == rhs && alts[q].key < alts[best].key)) { best = q; bestE = E; }
+    }
+    if (best < 0) best = 0;
+  }
+  Drawn d;
+  d.s = stepOfCanon(alts[best].c);
+  d.unit = unitOfCanon(alts[best].c);
+  d.alts = na;
+  return d;
+}
+#endif
 
 void Core::queueTrigger(I128 pos, std::int32_t lane, std::int64_t ord) {
   Pending p;
