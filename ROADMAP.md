@@ -331,6 +331,18 @@ Scoped at the post-1.0 gate with the human: where the step sequencer begins
   the 112-key chord, plus a tie-heavy variant on the 112-key load. Capture, `/2`, the SPEC amendment and the lab follow 1.0.
   **7 stays in 1.0, after the bounds** (D-061: SPEC §9's flip groups ship without the blend). **Order now:** bounds (started), criterion 7's session, presets,
   then the readiness notice. horde's seq 18 (4,096 B per corner) answered in our seq 19 with today's `/1` figure.
+  **Acceptance for the staggered-flip session (criterion 7, D-061; flag off, 1.0 behaviour):**
+  1. a session in the core suite built from two to four full settings "corners" that differ in every §9 group, where each of the
+     four groups (scale; transposition; the chord stage with `arp_enabled`; rate) flips as a whole to another corner's values, each
+     group at its own staggered sample positions, several times, never aligned with each other or with block boundaries, and
+     `pattern` plus at least one other ungrouped discrete key flipping on their own; held chords, re-strikes, latch and the pedal
+     in play, so notes are sounding across every kind of flip, `arp_enabled` off and back on included;
+  2. N1 holds over it (one terminal per note, with host ids and with id-less refs); G1 holds over it (absolute samples identical at
+     block sizes 4096/512/64/7/1, each flip delivered at the same absolute sample at every block size);
+  3. coverage counters printed and checked above zero: flips per group, notes sounding at a flip, notes ended by a flip;
+  4. a must-fail plant the session catches that the existing sessions do not (a flip-path bug), plus the existing N1 and G1 plants
+     firing on it;
+  5. the core's output unchanged: the flag-off digests and goldens do not move, and no core change bar a plant hook.
   **Acceptance for the CPU step:**
   1. the core's blend behind a compile-time flag that defaults off, holding every part that costs real-time CPU or memory: the set input,
      the operator, the race, look-ahead over the draw, the hold, repeats and the corner slots. Capture and the `/2` text are off the
