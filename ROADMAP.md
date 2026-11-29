@@ -349,8 +349,9 @@ Scoped at the post-1.0 gate with the human: where the step sequencer begins
      refused, padded or truncated to `length` clamped 1-16, every field validated by `setUserPattern`'s rules, the `pick` encoding);
   2. the writer's canonical form equals the lab's export for the same pattern, so a file saved by either loads in both;
   3. known answers: every file in `lab/patterns/` read identically by the C++ reader and the lab's; write, read, write byte-identical;
-     malformed and hostile text refused with a reason, never a crash (truncated JSON, wrong types, huge numbers, deep nesting, long
-     strings); each rule with a must-fail plant;
+     malformed text (truncated or invalid JSON, over the size or depth caps, invalid UTF-8) refused with a reason, and well-formed
+     hostile text (wrong types, huge numbers, long strings) read by SPEC §4.6's default-or-clamp rule, never a crash; each rule with a
+     must-fail plant (wording amended by D-067);
   4. the new files in the copy-in list and its hashes; flag-off digests and goldens unchanged.
 
 - **horde's seq 14 (D-051, 2026-11-02), the work it opens, in this order:**

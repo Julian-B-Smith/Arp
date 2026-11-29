@@ -1566,3 +1566,12 @@ text format, so a saved user pattern could not load in horde 1.0 (found by the p
 reader and a writer in the core, public (an interface addition), off the audio thread, standard library only, its canonical form
 matching the lab's export. Rejected: asking horde to parse it (two implementations of one format, against horde's "never parses it");
 deferring user patterns in presets past 1.0.
+
+## D-067 — The lab's pattern reader is brought to SPEC §4.6 (RATIFIED by poll, 2026-11-29)
+
+A critic of D-065's reader (ACCEPT WITH FIXES, no HIGH) found the lab's CORE reading hand-edited pattern text more loosely than SPEC
+§4.6: `"pick":"3"` as 3 (SPEC: "anything else is read as order"), numbers coerced JavaScript-style (`"vel":"50"` as 50), booleans by
+`!!` (`"tie":"false"` as true). Neither the lab nor the core writes such text. **Chosen, as recommended:** make the lab's reader as
+strict as SPEC and the core before 1.0 (CLAUDE.md §Domain: the lab's core keeps matching the spec), so any file reads the same in
+both. Rejected: a recorded permanent difference. Also: criterion 3's wording amended to match the rule (malformed text refused;
+well-formed wrong-typed or out-of-range fields read by default-or-clamp).
