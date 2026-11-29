@@ -7,4 +7,6 @@
 - **L1:** SPEC §15.10 reworded, rules unchanged: a `step_time_us` bound holding no rung returns home's value (not cur's: a lock keeps cur); a `steps` bound with `lo` above `min(hi, maxFit)` and `step_size` unlocked draws nothing new and returns home's steps. `spec/MANIFEST` SPEC line re-pinned again (D-059; `spec/SPEC.md` only): 16390770f4e4... -> see MANIFEST.
 - **L4 not done, on purpose:** RZ19 skips `v == cur` because an unchanged key cannot be told from a key that was not drawn, so restricting it to where §2 admits cur would flag every undrawn key. The check's value is on changed keys, which it already covers.
 - **Digests:** RZ1 `25191d797ed8cd4e` unchanged. RZ27 `e195c53208231eb1` unchanged (its inputs did not change; only the dump's cases grew).
-- **Verify:** see last-verify.json at the commit.
+- **Verify:** `./verify fast` exit 0 on this change's tree before the commit (tree `35c7d46`, 2026-11-29T16:14Z); the first run was red only
+  on the stale copy-in hashes of `randomize.h` and `randomize.cpp`, regenerated. The lead re-ran it on the
+  lead's commit after it (the notice to horde and ROADMAP), which holds this tree's code unchanged; that result is quoted in the PR.
