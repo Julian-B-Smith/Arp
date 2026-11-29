@@ -346,6 +346,9 @@ Scoped at the post-1.0 gate with the human: where the step sequencer begins
      existing N1 and G1 plants firing on it. (Was: a new plant only this session catches. A critic showed none exists: the harness
      cuts a block at every flip, so N1 and G1 cannot see flip timing or values.)
   5. the core's output unchanged: the flag-off digests and goldens do not move, and no core change bar a plant hook.
+  **Built 2026-11-29** (`2c6db5c`, then `04be299` and `0d44a61` on two critic rounds, ACCEPT WITH FIXES, no HIGH; D-062): F1 with
+  the flip check (A1, A2, C1-C4), each rule and the block-start check with a must-fail control; four core flip-path plants fail F1
+  through it; the other four are caught by `test_m1b.cpp` / `test_m2b.cpp`. Traces: `traces/2026-11-29-flip-groups-*.md`.
   **Acceptance for the CPU step:**
   1. the core's blend behind a compile-time flag that defaults off, holding every part that costs real-time CPU or memory: the set input,
      the operator, the race, look-ahead over the draw, the hold, repeats and the corner slots. Capture and the `/2` text are off the
