@@ -3,10 +3,12 @@
 // It must not include anything from the plant-enabled test build: `Core` has a different layout there.
 #include <cstdint>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 #include "arp/core.h"
 #include "arp/randomize.h"
+#include "arp/user_pattern_text.h"
 
 int main() {
   using namespace arp;
@@ -58,5 +60,15 @@ int main() {
   }
   const bool rok = valid == 64 && same == 64;
   std::printf("%s  shipped randomize: 64 chained calls, %d valid, %d repeatable\n", rok ? "PASS" : "FAIL", valid, same);
-  return ok && rok ? 0 : 1;
+  // D-065: the user pattern's text links from the shipped files alone: a pattern written, read back and written again is byte-identical.
+  UserPattern up;
+  up.length = 3;
+  up.steps[1].pick = kPickChord;
+  up.steps[2].on = false;
+  const std::string t1 = writeUserPattern(up, "Smoke");
+  const UserPatternRead rr = readUserPattern(t1);
+  const bool tok = rr.ok && rr.name == "Smoke" && rr.pattern.length == 3 && rr.pattern.steps[1].pick == kPickChord && writeUserPattern(rr.pattern, rr.name) == t1 &&
+                   !readUserPattern("{\"format\":\"other\",\"steps\":[]}").ok;
+  std::printf("%s  shipped user-pattern text: written, read back, written again byte-identical (%zu bytes), a foreign format refused\n", tok ? "PASS" : "FAIL", t1.size());
+  return ok && rok && tok ? 0 : 1;
 }
