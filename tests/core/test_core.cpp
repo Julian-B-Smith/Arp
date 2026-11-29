@@ -35,6 +35,7 @@
 #include "test_random.h"
 #endif
 #ifndef ARP_NO_RANDOMIZE   // tools/core_digest.sh builds the suite against cores older than SPEC 15 (no randomize) too
+#include "arp/randomize.h"
 #include "test_randomize.h"
 #endif
 #include "test_digest.h"
@@ -245,6 +246,179 @@ void testG1() {
   const std::string rk = g1Diverges({}, true);
   check(rk.empty() && n1(run(g1Session({}, true), 64)).empty(), "G1 and N1 also hold with id-less (port, channel, key) refs" + rk);
 }
+
+#ifndef ARP_NO_RANDOMIZE   // validSettings lives in randomize.h; the session is not in the committed digest, so a digest build against an older core loses nothing
+// ------------------------------------------------------------------ F1: staggered per-group flips (SPEC 9, ROADMAP T-007 criterion 7, D-061)
+// horde resolves the discrete settings by FOUR GROUPS that each flip whole to another corner's values, every group on its own draw, plus every other
+// discrete key (pattern, order, restart, latch) on its own. The corners below are full settings a horde corner could hold (validSettings); a flip
+// copies ONE group out of ONE corner. Each group flips at its own sample, none on a block boundary of 4096/512/64/7 and none on another's, so at
+// every block size the harness cuts the block at the flip and the core sees the same change at the same absolute sample.
+enum FlipGroup { kFlipScale, kFlipTrans, kFlipChord, kFlipRate, kFlipGroups };
+const char* const kFlipGroupName[kFlipGroups] = {"scale", "transposition", "chord stage", "rate"};
+struct Flip { int at; int group; int corner; };   // group >= kFlipGroups: an ungrouped discrete key, flipping alone
+
+std::array<Settings, 4> flipCorners() {
+  std::array<Settings, 4> k;
+  const bool cMajor[12] = {true, false, true, false, true, true, false, true, false, true, false, true};
+  const bool minPent[12] = {true, false, false, true, false, true, false, true, false, false, true, false};
+  const bool dorian[12] = {true, false, true, true, false, true, false, true, false, true, true, false};
+  auto scale = [](Settings& x, Quantize q, ScaleSource src, int root, const bool (&deg)[12]) {
+    x.quantize = q; x.scaleSource = src; x.scaleRoot = root;
+    for (int i = 0; i < 12; ++i) x.scaleDeg[i] = deg[i];
+  };
+  auto chord = [](Settings& x, bool arp, bool on, StepUnit u, std::array<int, 6> sw, std::array<int, 6> sh) {
+    x.arpEnabled = arp; x.chordEnabled = on; x.chordUnit = u;
+    for (int i = 0; i < 6; ++i) { x.chordOn[i] = sw[static_cast<std::size_t>(i)] != 0; x.chordShift[i] = sh[static_cast<std::size_t>(i)]; }
+  };
+  scale(k[0], Quantize::Off, ScaleSource::Global, 0, cMajor);
+  scale(k[1], Quantize::Scale, ScaleSource::Own, 2, minPent);
+  scale(k[2], Quantize::ChordRoot, ScaleSource::Own, 7, dorian);
+  scale(k[3], Quantize::Scale, ScaleSource::Global, 5, cMajor);
+  k[0].steps = 0; k[0].stepSize = 12; k[0].stepUnit = StepUnit::Semitones;
+  k[1].steps = 2; k[1].stepSize = 7; k[1].stepUnit = StepUnit::Semitones;
+  k[2].steps = 3; k[2].stepSize = -2; k[2].stepUnit = StepUnit::Degrees;
+  k[3].steps = 1; k[3].stepSize = 5; k[3].stepUnit = StepUnit::Degrees;
+  chord(k[0], true, false, StepUnit::Semitones, {1, 1, 0, 0, 0, 0}, {4, 7, 12, 0, 0, 0});
+  chord(k[1], true, true, StepUnit::Semitones, {1, 1, 1, 0, 0, 0}, {3, 7, 10, 0, 0, 0});
+  chord(k[2], false, true, StepUnit::Degrees, {1, 0, 1, 0, 0, 0}, {2, 5, 4, 0, 0, 0});   // the arp OFF while the chord stage stays on
+  chord(k[3], true, true, StepUnit::Degrees, {1, 1, 0, 1, 0, 0}, {2, -3, 0, 7, 0, 0});
+  k[0].rateMode = RateMode::Sync; k[0].rate = Rate::R1_16;
+  k[1].rateMode = RateMode::Sync; k[1].rate = Rate::R1_8T;
+  k[2].rateMode = RateMode::Time; k[2].rate = Rate::R1_4;
+  k[3].rateMode = RateMode::Sync; k[3].rate = Rate::R1_32;
+  return k;
+}
+void takeGroup(Settings& x, const Settings& c, int group) {
+  switch (group) {
+    case kFlipScale: x.quantize = c.quantize; x.scaleSource = c.scaleSource; x.scaleRoot = c.scaleRoot; for (int i = 0; i < 12; ++i) x.scaleDeg[i] = c.scaleDeg[i]; break;
+    case kFlipTrans: x.steps = c.steps; x.stepSize = c.stepSize; x.stepUnit = c.stepUnit; break;
+    case kFlipChord:
+      x.arpEnabled = c.arpEnabled; x.chordEnabled = c.chordEnabled; x.chordUnit = c.chordUnit;
+      for (int i = 0; i < 6; ++i) { x.chordOn[i] = c.chordOn[i]; x.chordShift[i] = c.chordShift[i]; }
+      break;
+    default: x.rateMode = c.rateMode; x.rate = c.rate; break;
+  }
+}
+bool sameGroup(const Settings& a, const Settings& b, int group) {
+  Settings t = a;
+  takeGroup(t, b, group);
+  return t == a;
+}
+
+const std::vector<Flip>& flipScript() {
+  static const std::vector<Flip> f = {
+      {5113, kFlipScale, 1}, {16243, kFlipScale, 2}, {27389, kFlipScale, 3}, {38501, kFlipScale, 0}, {51239, kFlipScale, 1},
+      {8191, kFlipTrans, 1}, {19379, kFlipTrans, 2}, {29819, kFlipTrans, 3}, {41087, kFlipTrans, 0}, {53653, kFlipTrans, 2},
+      {6869, kFlipChord, 1}, {13931, kFlipChord, 2}, {22787, kFlipChord, 3}, {33811, kFlipChord, 2}, {37579, kFlipChord, 0}, {47303, kFlipChord, 1}, {57977, kFlipChord, 3},
+      {10099, kFlipRate, 1}, {23857, kFlipRate, 2}, {31193, kFlipRate, 3}, {44729, kFlipRate, 0}, {56093, kFlipRate, 1},
+      {9007, kFlipGroups + 0, 0}, {26003, kFlipGroups + 0, 1}, {43011, kFlipGroups + 0, 2},   // pattern
+      {14009, kFlipGroups + 1, 0}, {35023, kFlipGroups + 1, 1}, {49109, kFlipGroups + 1, 2},   // order, restart
+      {31543, kFlipGroups + 2, 0}, {45053, kFlipGroups + 2, 1}};                               // latch
+  return f;
+}
+
+Session flipSession(const Plant& plants = {}, bool keyRefs = false) {
+  const std::array<Settings, 4> k = flipCorners();
+  Session s; s.total = 64000; s.plants = plants; s.keyRefs = keyRefs;
+  s.base = k[0];
+  s.base.enabled = true; s.base.gate = 150; s.base.swing = 560; s.base.stepTimeUs = 90000; s.base.seed = 5;
+  s.scale = Scale{0, 0xAB5};
+  for (const Flip& f : flipScript()) {
+    if (f.group < kFlipGroups) { const int g = f.group, c = f.corner; s.cfg.push_back(C(f.at, [k, g, c](Settings& x) { takeGroup(x, k[static_cast<std::size_t>(c)], g); })); continue; }
+    switch (f.group - kFlipGroups) {
+      case 0: { const Pattern p[3] = {Pattern::Gallop, Pattern::Offbeat, Pattern::None}; const Pattern v = p[f.corner]; s.cfg.push_back(C(f.at, [v](Settings& x) { x.pattern = v; })); break; }
+      case 1: { const Order o[3] = {Order::Played, Order::Down, Order::Bounce}; const Restart r[3] = {Restart::Chord, Restart::Free, Restart::Bar};
+                const Order v = o[f.corner]; const Restart w = r[f.corner]; s.cfg.push_back(C(f.at, [v, w](Settings& x) { x.order = v; x.restart = w; })); break; }
+      default: { const Latch l = f.corner == 0 ? Latch::Replace : Latch::Off; s.cfg.push_back(C(f.at, [l](Settings& x) { x.latch = l; })); break; }
+    }
+  }
+  s.ins = {K(300, "a", 60), K(300, "b", 64), K(300, "c", 67), K(2203, "d", 72), O(11537, "b"), Ped(15013, true), O(17003, "a"), O(17503, "c"),
+           K(20011, "a2", 60), O(21001, "a2"), Ped(24509, false), K(25003, "f", 55), K(25003, "g", 59), O(28001, "d"), K(30011, "h", 64),
+           O(32001, "f"), O(32001, "g"), K(34021, "i", 62), O(36011, "h"), O(40007, "i"), K(42013, "j", 65), K(42013, "k", 69), O(46021, "j"), O(46021, "k"),
+           K(46511, "l", 60), K(46511, "m", 67), O(52001, "l"), K(54001, "n", 59), O(58007, "m"), O(61003, "n")};
+  return s;
+}
+
+// "" when N1 holds and the stream is identical at block sizes 4096/512/64/7/1, else the first thing wrong.
+std::string flipBad(const Plant& plants, bool keyRefs = false) {
+  std::string ref;
+  for (int b : {4096, 512, 64, 7, 1}) {
+    const Run r = run(flipSession(plants, keyRefs), b);
+    const std::vector<std::string> v = n1(r);
+    if (!v.empty()) return "N1 at block " + std::to_string(b) + ": " + v[0];
+    if (r.core->counters().offsLost != 0) return "a NoteOff found no room at block " + std::to_string(b);
+    const std::string st = streamOf(r);
+    if (ref.empty()) ref = st; else if (st != ref) return "G1: block " + std::to_string(b) + " differs";
+  }
+  return "";
+}
+
+void testFlips() {
+  std::puts("F1: staggered per-group flips (SPEC 9), N1 and G1 over them");
+  DigestLog& dl = digestLog();
+  const bool was = dl.enabled;
+  dl.enabled = false;   // new in 2026-11: not part of the committed stream digest (cut from 0ef0903); the session is a pure function of the core, like the blend's
+  const std::array<Settings, 4> k = flipCorners();
+  { // the corners: legal, and different from each other in every group, so a flip really changes something
+    bool legal = true, differ = true;
+    for (const Settings& c : k) legal = legal && arp::rnd::validSettings(c);
+    for (int g = 0; g < kFlipGroups; ++g)
+      for (int i = 0; i < 4; ++i) for (int j = 0; j < i; ++j) differ = differ && !sameGroup(k[static_cast<std::size_t>(i)], k[static_cast<std::size_t>(j)], g);
+    check(legal && differ, "F1: the four corners are legal settings and differ pairwise in every one of the four groups");
+  }
+  { // the script: every flip distinct, mid-block at 4096/512/64/7, and each group a staggered series of more than one flip
+    std::set<int> seen;
+    bool apart = true;
+    std::array<int, kFlipGroups> n{};
+    for (const Flip& f : flipScript()) {
+      apart = apart && seen.insert(f.at).second && f.at % 4096 != 0 && f.at % 512 != 0 && f.at % 64 != 0 && f.at % 7 != 0;
+      if (f.group < kFlipGroups) ++n[static_cast<std::size_t>(f.group)];
+    }
+    check(apart && *std::min_element(n.begin(), n.end()) >= 4, "F1: " + std::to_string(flipScript().size()) + " flips at distinct samples, none on a block boundary of 4096/512/64/7 (scale " + std::to_string(n[0]) + ", transposition " + std::to_string(n[1]) + ", chord stage " + std::to_string(n[2]) + ", rate " + std::to_string(n[3]) + ")");
+  }
+  // Plants first: the existing N1 and G1 plants must read red on this session (a clean core is green).
+  const std::string dr = flipBad({"dropRelease"}), db = flipBad({"doubleRelease"}), cl = flipBad({"clampOffset"}), fp = flipBad({"floatPosition"});
+  plant(dr.rfind("N1", 0) == 0, "F1: N1 detects a dropped release on the flip session: " + dr);
+  plant(db.rfind("N1", 0) == 0, "F1: N1 detects a doubled release on the flip session: " + db);
+  plant(cl.rfind("G1", 0) == 0, "F1: G1 detects offsets clamped into the block on the flip session: " + cl);
+  plant(fp.rfind("G1", 0) == 0, "F1: G1 detects a position accumulated in float32 on the flip session: " + fp);
+  const std::string bad = flipBad({}), badKey = flipBad({}, true);
+  const Run base = run(flipSession(), 64);
+  check(bad.empty() && base.evs.size() > 150, "F1: N1 holds and the stream is identical at block sizes 4096/512/64/7/1 over the flip session (" + std::to_string(base.evs.size()) + " events)" + (bad.empty() ? "" : " - " + bad));
+  check(badKey.empty(), "F1: the same with id-less (port, channel, key) refs" + (badKey.empty() ? "" : " - " + badKey));
+  { // coverage: read off the output stream. A note is sounding at flip f when its on is before f and its off is at f or later.
+    std::map<std::string, std::pair<std::int64_t, std::int64_t>> life;
+    for (const Rec& e : base.evs) {
+      const std::string key = std::to_string(e.epoch) + "/" + refStr(e.ref);
+      if (e.t == EventType::NoteOn) life[key].first = e.a;
+      else if (e.t == EventType::NoteOff) life[key].second = e.a;
+    }
+    std::array<int, kFlipGroups> flips{}, sounding{}, ended{};
+    int other = 0, otherSounding = 0;
+    for (const Flip& f : flipScript()) {
+      int snd = 0, end = 0;
+      for (const auto& kv : life) { if (kv.second.first < f.at && kv.second.second >= f.at) ++snd; if (kv.second.second == f.at) ++end; }
+      if (f.group < kFlipGroups) { ++flips[static_cast<std::size_t>(f.group)]; sounding[static_cast<std::size_t>(f.group)] += snd; ended[static_cast<std::size_t>(f.group)] += end; }
+      else { ++other; otherSounding += snd; }
+    }
+    std::string rep;
+    bool all = other >= 2 && otherSounding > 0;
+    for (int g = 0; g < kFlipGroups; ++g) {
+      rep += std::string(kFlipGroupName[g]) + ": " + std::to_string(flips[static_cast<std::size_t>(g)]) + " flips, " + std::to_string(sounding[static_cast<std::size_t>(g)]) + " notes sounding, " + std::to_string(ended[static_cast<std::size_t>(g)]) + " ended at the flip; ";
+      all = all && flips[static_cast<std::size_t>(g)] > 0 && sounding[static_cast<std::size_t>(g)] > 0;
+    }
+    int endedAll = 0;
+    for (int e : ended) endedAll += e;
+    check(all && endedAll > 0, "F1 coverage: " + rep + std::to_string(other) + " ungrouped flips (pattern, order, restart, latch) with " + std::to_string(otherSounding) + " notes sounding");
+    // arp_enabled really went off and back on with notes sounding and ended the arp's notes (T4), and the chord stage ran across it
+    const Counters& c = base.core->counters();
+    check(c.rows[4] > 0 && c.rows[5] > 0 && c.rows[8] > 0 && c.rows[15] > 0 && c.rows[21] > 0,
+          "F1 coverage: the flips acted on sounding notes: T4 " + std::to_string(c.rows[4]) + ", T5 " + std::to_string(c.rows[5]) + ", T8 " + std::to_string(c.rows[8]) + ", T15 " + std::to_string(c.rows[15]) + ", T21 " + std::to_string(c.rows[21]));
+  }
+  dl.enabled = was;
+}
+
+#endif  // ARP_NO_RANDOMIZE (F1)
 
 // G2: ons land at cdiv of their exact position, and so do offs (floor-then-gate length, SPEC 5.2)
 std::string g2Bad(const Plant& plants, int gate) {
@@ -1097,6 +1271,9 @@ int main(int argc, char** argv) {
   runInt128Tests();
   testN1();
   testG1();
+#ifndef ARP_NO_RANDOMIZE
+  testFlips();
+#endif
   testG2();
   testG2b();
   testG4();
