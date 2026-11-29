@@ -1557,3 +1557,12 @@ errors, not the human's rulings. D-060 stands as ratified; this entry corrects i
 - **The staggered-flip test (the CPU step's criterion 7) stays in 1.0, after the bounds** (by poll, as recommended). SPEC §9's
   four flip groups ship in 1.0 with or without the blend. D-060 had moved it after 1.0 with the blend; the poll never asked.
   **Order now:** bounds, the staggered-flip test, presets, the readiness notice.
+
+## D-065 — The core reads and writes the user pattern's text (RATIFIED by poll, 2026-11-29)
+
+A player's own step pattern is saved inside horde presets as `arp-user-pattern/1` text, embedded by value (D-034, Q-H6). horde's
+seq 10 says horde never parses it and `setUserPattern` validates it on load, but `setUserPattern` takes a struct and the core had no
+text format, so a saved user pattern could not load in horde 1.0 (found by the presets' implementer). **Chosen, as recommended:** a
+reader and a writer in the core, public (an interface addition), off the audio thread, standard library only, its canonical form
+matching the lab's export. Rejected: asking horde to parse it (two implementations of one format, against horde's "never parses it");
+deferring user patterns in presets past 1.0.
