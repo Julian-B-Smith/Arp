@@ -1270,7 +1270,13 @@ void dumpRandomizeCases() {
       c.cur.enabled = true; c.cur.arpEnabled = true;
       if (i % 2 == 0) c.rq.locks = LockSet{};
       c.rq.bounds = randomBounds(b);
-      if (i % 5 == 0) c.rq.bounds.set(P::Steps, b.in(-2, 3), b.in(2, 12));   // out-of-range and reversed ends, raw
+      if (i % 5 == 0) {   // out-of-range and reversed ends, raw
+        // Two statements, not two draws in one call: C++ leaves the order of function arguments unspecified (clang draws left to
+        // right, gcc right to left), which made these cases differ between macOS and CI's Linux. lo first keeps the committed cases.
+        const std::int64_t lo = b.in(-2, 3);
+        const std::int64_t hi = b.in(2, 12);
+        c.rq.bounds.set(P::Steps, lo, hi);
+      }
       cases.push_back(c);
     }
     Settings s0 = base; s0.steps = 5; s0.stepSize = 3;
