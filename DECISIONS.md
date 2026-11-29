@@ -1566,3 +1566,16 @@ On the lead's draft, `docs/design/factory-presets.md` (Init plus 12 starters):
   load Arp's Init, so the lead keeps Init byte-equal to the defaults (`enabled` off) to honour that either way. The starters turn it on.
 - **One shared phrase** on the listening page (as recommended), so the presets compare.
 - **A preset gate in `./verify`** (a protected change, approved as recommended): the rules in ROADMAP's acceptance for the presets.
+
+## D-064 — Three preset fixes before the listening, on a critic's review (RATIFIED by poll, 2026-11-29)
+
+A critic of the built presets (ACCEPT WITH FIXES, no HIGH) found three things that would mislead the listening. Each answer as recommended:
+- **Chord Stabs uses scale degrees:** `chord_unit` degrees with shifts 2, 4 and 7 (a third, a fifth, an octave) and `quantize` scale, so
+  the stab stays in the song scale. As drafted, +4/+7/+12 semitones on all four keys of the C minor seventh clashed (E natural against
+  E flat, B natural against B flat).
+- **The shared phrase presses the chord out of order** (G3 C3 B♭3 E♭3), so `played` order is heard; pressed bottom to top, Played
+  Tresillo sounded the same as `up`. Only order-following presets change.
+- **Stride Bass uses `octave_leap`**, so every note-playing bank pattern is heard once; the draft's coverage sentence was wrong
+  (`octave_leap` unused, `accent_one` twice).
+Also recorded: the `names` map's keys are written `arp.<key>`, like the Preset's (the lead's reading of seq 10/14); horde confirms it,
+and horde's own byte form (key order, number format) for B550's round-trip, in the readiness notice.
