@@ -28,7 +28,7 @@ if [ -n "$rev" ]; then
   while read -r f; do
     mkdir -p "$core/$(dirname "${f#core/}")"
     git -C "$repo" show "$rev:$f" >"$core/${f#core/}" || { echo "FAIL  core_digest: cannot read $f at $rev"; exit 1; }
-  done < <(git -C "$repo" ls-tree -r --name-only "$rev" core | grep -E '^core/(include/.*\.h|src/(core|randomize)\.cpp)$')
+  done < <(git -C "$repo" ls-tree -r --name-only "$rev" core | grep -E '^core/(include/.*\.h|src/(core|randomize|user_pattern_text)\.cpp)$')
   origin="core/ at commit $rev"
 else
   core="$repo/core"

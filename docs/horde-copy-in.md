@@ -7,7 +7,7 @@
 
 ## What horde copies
 
-Keep the relative layout: `core/include` is the include root (`#include "arp/core.h"`). There are three translation units: `core/src/core.cpp` (the note processor), `core/src/randomize.cpp` (Arp's own randomize, SPEC 15, called by horde's Random panel on its message thread, never by the core; added 2026-10-29, D-044, D-048) and `core/src/user_pattern_text.cpp` (the reader and writer of the user pattern's `arp-user-pattern/1` text, `arp/user_pattern_text.h`: horde calls `arp::readUserPattern` when it loads a module preset and `arp::writeUserPattern` when it saves one, both off the audio thread, never `process`; added 2026-11-29, D-065). `core/include/arp/pattern.h` now also holds `arp::validatedUserPattern`, the one validation `Core::setUserPattern` and the reader both apply (moved out of `core.cpp`; no change of behaviour).
+Keep the relative layout: `core/include` is the include root (`#include "arp/core.h"`). There are three translation units: `core/src/core.cpp` (the note processor), `core/src/randomize.cpp` (Arp's own randomize, SPEC 15, called by horde's Random panel on its message thread, never by the core; added 2026-10-29, D-044, D-048) and `core/src/user_pattern_text.cpp` (the reader and writer of the user pattern's `arp-user-pattern/1` text, `arp/user_pattern_text.h`: horde calls `arp::readUserPattern` when it loads a module preset and `arp::writeUserPattern` when it saves one, both off the audio thread, never `process`. The reader refuses a text with a trailing NUL byte (not whitespace), skips a leading UTF-8 byte-order mark, and turns `std::bad_alloc` into a refusal (a build with exceptions off never reaches that path); added 2026-11-29, D-065). `core/include/arp/pattern.h` now also holds `arp::validatedUserPattern`, the one validation `Core::setUserPattern` and the reader both apply (moved out of `core.cpp`; no change of behaviour).
 
 | file | sha256 |
 |---|---|
@@ -22,10 +22,10 @@ Keep the relative layout: `core/include` is the include root (`#include "arp/cor
 | `core/include/arp/randomize.h` | 350c63273c532f2e29dfc0c9861b098ca5e1401bd68764cd34015e54eeb4c120 |
 | `core/include/arp/randomize_data.h` | 295eff4629c5c8ae4b62a7bd7233b1af2170c02cb84168fe60c43bb966eb1e35 |
 | `core/include/arp/types.h` | 1c3a52a430976e6eb288bacff699a88b0f688e31031be08b23056dda8c93da4b |
-| `core/include/arp/user_pattern_text.h` | 56d822bd3b4fc9705dc3de1a222544ff1ade43195d3aaadbf42e20b99c028e81 |
+| `core/include/arp/user_pattern_text.h` | cb1c37bfd8e94b6009e9b2b97f5b9c1e2c84ce67a40112a211cc346125feb97b |
 | `core/src/core.cpp` | 20f5dc186ffddf6b1d4b3f368199192ab2ab9d971954bc3ecd5ea08d38091130 |
 | `core/src/randomize.cpp` | 8e4f195774498d1ce2fa605e5be49bfd40199e2e49375f5a85d0bca2ffaa82c5 |
-| `core/src/user_pattern_text.cpp` | 8b359cab81ba304801a2931db24401cc98c352f0f8df34556a875478530f9958 |
+| `core/src/user_pattern_text.cpp` | 6c1f4fd744e24e76b6fa1580b8a34b1afab45edf5f2cde26d99db0aa4f45f500 |
 
 - **Pinned at commit:** the commit that contains this file. horde records `git log -1 --format=%h -- core/ docs/horde-copy-in.md`
   in its copy-in PR; the sha256 column above is the authority (it is what `tools/core_test.sh` checks), the commit is the label.
@@ -38,7 +38,7 @@ Keep the relative layout: `core/include` is the include root (`#include "arp/cor
 
 ## Build notes
 
-- **C++20**, standard library only: `<algorithm> <array> <atomic> <bit> <cassert> <cmath> <cstdint> <cstdlib> <cstring> <functional> <iterator> <numeric> <span> <string> <string_view> <tuple> <utility> <vector>` (`<cassert>` only for debug asserts; `NDEBUG` removes them; `<bit>` for `std::countr_zero`).
+- **C++20**, standard library only: `<algorithm> <array> <atomic> <bit> <cassert> <cmath> <cstddef> <cstdint> <cstdlib> <cstring> <functional> <iterator> <new> <numeric> <span> <string> <string_view> <tuple> <utility> <vector>` (`<cassert>` only for debug asserts; `NDEBUG` removes them; `<bit>` for `std::countr_zero`).
   No third-party dependency, no thread library (the user-pattern hand-over is a lock-free `std::atomic<int>`, asserted at compile time).
 - **No defines.** In particular **`ARP_PLANTS` must NOT be defined** in horde's build: it compiles in the test-only fault switches of the suite
   (`arp::Plants`) and the shipped library must not contain them. `arp::plantsCompiledIntoLibrary()` returns `false` in a correct build.

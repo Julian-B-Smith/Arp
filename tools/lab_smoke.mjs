@@ -516,8 +516,8 @@ const MAJOR_DEGS = { scale_deg0: true, scale_deg1: false, scale_deg2: true, scal
   plant(badC(["swapMidStep"]), "U1 detects an edit applied mid-step (the step's tie look-ahead tears)");
   check(!badC([]), "U1/T17: an edit landing mid-evaluation leaves that step whole (tied off 6912 ticks kept) and the next step uses the new pattern; N1 holds");
   // (d) validation: clamps every field, unknown pick -> order, length 1-16; getUserPattern returns the writer's latest copy
-  const clampOk = want => { const c = mkCore(); c.setUserPattern({ length: 99, step_size: -99, step_unit: "bogus", steps: [{ vel: 999, gate: 0, step: 9, prob: -4, ratchet: 9, trig: 12, pick: "bogus" }, { pick: "9" }, { pick: "7" }] });
-    const g = c.getUserPattern(); g.steps[0].vel += want; return g.length === 16 && g.steps.length === 16 && g.steps[0].vel === 200 && g.steps[0].gate === 1 && g.steps[0].step === 8 && g.step_size === -48 && g.step_unit === "semitones" && g.steps[0].prob === 0 && g.steps[0].ratchet === 4 && g.steps[0].trig === 8 && g.steps[0].pick === "order" && g.steps[1].pick === "order" && g.steps[2].pick === 7; };
+  const clampOk = want => { const c = mkCore(); c.setUserPattern({ length: 99, step_size: -99, step_unit: "bogus", steps: [{ vel: 999, gate: 0, step: 9, prob: -4, ratchet: 9, trig: 12, pick: "bogus" }, { pick: "9" }, { pick: "7" }, { pick: 7 }] });   // D-067: the STRING "7" is not a pick (SPEC 4.6), the number is
+    const g = c.getUserPattern(); g.steps[0].vel += want; return g.length === 16 && g.steps.length === 16 && g.steps[0].vel === 200 && g.steps[0].gate === 1 && g.steps[0].step === 8 && g.step_size === -48 && g.step_unit === "semitones" && g.steps[0].prob === 0 && g.steps[0].ratchet === 4 && g.steps[0].trig === 8 && g.steps[0].pick === "order" && g.steps[1].pick === "order" && g.steps[2].pick === "order" && g.steps[3].pick === 7; };
   plant(!clampOk(1), "U1 validation check can go red (a perturbed expectation fails)");
   check(clampOk(0), "U1: setUserPattern clamps length 1-16, the pattern's step size / unit and every field (step -8..8), reads an unknown pick as order; getUserPattern returns the stored copy");
 }

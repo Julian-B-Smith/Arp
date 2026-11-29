@@ -31,12 +31,20 @@ if (A < 0 || B < 0 || B <= A) throw new Error("user_pattern_known: CORE/UI banne
 const { ArpCore, ARP_BANK } = new Function(html.slice(A, B) + "\n;return { ArpCore, ARP_BANK };")();
 if (!html.includes('FORMAT = "arp-user-pattern/1"')) throw new Error("user_pattern_known: the lab's FORMAT constant changed");
 const userObjSrc = slice("  const userObj = () =>", "\n").trim();                       // one line, the lab's own
+// The lines of the lab that labRead restates (loadPattern touches the DOM, Export is inside an event handler): each is pinned by its exact text,
+// so a change to the lab throws here instead of leaving the restatement quietly out of date.
+for (const pinned of [
+  "    u.length = n.length; u.step_size = n.step_size; u.step_unit = n.step_unit;",
+  "    n.steps.forEach((st, i) => { u.steps[i] = Object.assign({}, ARP_BANK.step_defaults, st); });",
+  "const name = cutName($(\"libName\").value || \"\") || \"My pattern\", f = toFile(name);",
+  "new Blob([JSON.stringify(f, null, 2)], { type: \"application/json\" })",
+]) if (!html.includes(pinned)) throw new Error("user_pattern_known: the lab's source line this tool restates changed: " + pinned.trim());
 const readerSrc = slice("  function checkFormat(obj) {", "  function loadPattern(");           // checkFormat, normalizePattern, toFile
 const lab = (() => {
   const FakeDate = function () { };
   FakeDate.prototype.toISOString = () => SAVED + "T00:00:00.000Z";   // toFile stamps `saved` from the clock; pinned here
   const state = { user: null };
-  const fns = new Function("ArpCore", "ARP_BANK", "FORMAT", "state", "Date", userObjSrc + "\n" + readerSrc + "\nreturn { userObj, checkFormat, normalizePattern, toFile };")(ArpCore, ARP_BANK, "arp-user-pattern/1", state, FakeDate);
+  const fns = new Function("ArpCore", "ARP_BANK", "FORMAT", "state", "Date", userObjSrc + "\n" + readerSrc + "\nreturn { userObj, checkFormat, normalizePattern, toFile, cutName };")(ArpCore, ARP_BANK, "arp-user-pattern/1", state, FakeDate);
   return { ...fns, state };
 })();
 
@@ -50,7 +58,7 @@ function labRead(text, plant) {
     const steps = Array.from({ length: 16 }, () => Object.assign({}, D));
     n.steps.forEach((st, i) => { steps[i] = Object.assign({}, D, st); });
     lab.state.user = { length: n.length, step_size: n.step_size, step_unit: n.step_unit, steps };
-    const exported = JSON.stringify(lab.toFile(n.name), null, 2);
+    const exported = JSON.stringify(lab.toFile(lab.cutName(n.name) || "My pattern"), null, 2);   // the Export button's own name line (pinned above): the name is cut AGAIN there
     return { ok: true, name: n.name, length: n.length, size: n.step_size, unit: n.step_unit, steps: n.steps.map(st => Object.assign({}, D, st)), exported };
   } catch { return { ok: false }; }
 }
@@ -118,21 +126,24 @@ add("step-size-absent-unit-absent", j({ format: F, steps: [] }));
 for (const bad of ["01", "+1", ".5", "1.", "NaN", "Infinity", "0x10", "1e", "--1", "1.e2", "- 1"]) add("bad-number-" + bad, '{"format":"' + F + '","steps":[{"vel":' + bad + '}]}');
 
 // pick: the encoding
-for (const p of [1, 2, 3, 4, 5, 6, 7, 8, 0, 9, 10, 11, -1, 3.5, 8.5, 0.5, "order", "low", "high", "chord", "LOW", "", "x", true, false, null, [], {}, [3]])
+for (const p of [1, 2, 3, 4, 5, 6, 7, 8, 0, 9, 10, 11, -1, 3.5, 8.5, 0.5, "3", "8", "1", "order", "low", "high", "chord", "LOW", "", "x", true, false, null, [], {}, [3]])
   add("pick-" + j(p), mk({ length: 1 }, [{ pick: p }]));
 add("pick-3.0", '{"format":"' + F + '","length":1,"steps":[{"pick":3.0}]}');
 add("pick-3e0", '{"format":"' + F + '","length":1,"steps":[{"pick":3e0}]}');
 add("pick-30e-1", '{"format":"' + F + '","length":1,"steps":[{"pick":30e-1}]}');
 
+// wrong types read as the default (D-067: the lab is as strict as SPEC 4.6 and the core)
+add("wrong-types-step", mk({ length: 3 }, [{ vel: "50", on: null, tie: 1, gate: true, step: [2], prob: {}, ratchet: "3", trig: "2" }, { on: "false", tie: "true", vel: null }, { on: 0, tie: 1, step: false }]));
+add("wrong-types-top", j({ format: F, length: "5", step_size: "7", step_unit: ["degrees"], name: 5, steps: [{}, {}] }));
+add("wrong-type-length-array", j({ format: F, length: [3], steps: [{}, {}, {}] }));
 // booleans
 add("bool-on-off", mk({ length: 3 }, [{ on: false }, { tie: true }, { on: false, tie: true }]));
 add("bool-defaults-explicit", mk({ length: 1 }, [{ on: true, tie: false, vel: 100, gate: 100, step: 0, prob: 100, ratchet: 1, trig: 0, pick: "order" }]));
 
-// names: trimmed, cut at 60 UTF-16 units, "Untitled", escapes. (Not here: a pair of units straddling the cut, which the lab splits into a lone
-// surrogate and the core drops whole; the C++ suite asserts that one by name.)
+// names: trimmed, cut at 60 UTF-16 units (a cut inside a surrogate pair drops the pair: the lab's cutName and the core agree, D-067), "Untitled", escapes.
 const rep = (c, n) => c.repeat(n);
 for (const [k, n] of [["absent", undefined], ["empty", ""], ["blank", "  \t "], ["padded", "  x  "], ["60", rep("a", 60)], ["61", rep("a", 61)], ["100", rep("é", 100)], ["number", 5], ["null", null],
-  ["nbsp", "   hi 　﻿"], ["controls", "a\tb\nc\r\"d\\e\u0001\u001f"], ["slash", "a/b\\/c"], ["emoji-fits", rep("a", 58) + "\u{1F600}"], ["emoji-mid", rep("a", 10) + "\u{1F600}" + rep("a", 10)],
+  ["nbsp", "   hi 　﻿"], ["controls", "a\tb\nc\r\"d\\e\u0001\u001f"], ["slash", "a/b\\/c"], ["emoji-fits", rep("a", 58) + "\u{1F600}"], ["emoji-over", rep("a", 59) + "\u{1F600}x"], ["emoji-over-end", rep("a", 59) + "\u{1F600}"], ["emoji-30", rep("\u{1F600}", 30)], ["emoji-31", rep("\u{1F600}", 31)], ["emoji-mid", rep("a", 10) + "\u{1F600}" + rep("a", 10)],
 ["cjk", "パターン   "], ["trailing-after-cut", rep("a", 58) + "  b"], ["nul", "a\u0000b"], ["long-2000", rep("n", 2000)], ["long-emoji", rep("\u{1F600}", 300)]]) {
   const o = { format: F, steps: [{ pick: 1 }] };
   if (n !== undefined) o.name = n;
@@ -190,6 +201,14 @@ for (let n = 0; n < 24; n++) {
     return o;
   });
   add("random-" + n, j({ format: F, name: "r" + n, length: num(1, 16), step_size: num(-48, 48), step_unit: pickOf(["semitones", "degrees", "x"]), steps }));
+}
+
+// The lab reads its own Export, and so must the core's writer's output: every readable file/random/name case is added again as the exact
+// bytes of the lab's export of it (which the core's writer reproduces, UT1), so the lab and the core each READ the canonical form identically.
+for (const [id, text] of cases.slice()) {
+  if (!/^(file:|random-|name-)/.test(id)) continue;
+  const r = labRead(text);
+  if (r.ok) add("export-of:" + id, r.exported);
 }
 
 const header = [

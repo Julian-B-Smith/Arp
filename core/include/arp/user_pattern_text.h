@@ -11,15 +11,16 @@
 //   - unknown fields are ignored (they are still parsed, so the text must be JSON all the way through);
 //   - `format` must be the string "arp-user-pattern/1", anything else is refused, and so is a text with no `steps[]`;
 //   - `steps` are padded with the step defaults or truncated to `length`; `length` clamps to 1..16 (absent: the number of steps;
-//     present but not a finite number: 1, as the lab reads it);
+//     present but not a JSON number: 1, as the lab reads it);
 //   - every field is validated by Core::setUserPattern's own function (validatedUserPattern, pattern.h): numbers are rounded half up
-//     and clamped, a field of the wrong type or an invalid one takes its default (a lab file written by hand with "vel": "50" or
-//     "on": null reads differently here than in the lab, which coerces JavaScript-style: SPEC wins, the lab is not changed);
+//     and clamped, a field of the wrong type (a string, array, null; for a boolean anything but true/false) or an invalid one takes
+//     its default. The lab's reader is the same, since D-067 (it once coerced JavaScript-style);
 //   - `pick` is the string "order" | "low" | "high" | "chord", or an integer 1..8 (3 and 3.0 and 3e0, not "3"); anything else is
 //     read as "order" (SPEC 4.6).
 // A refusal carries its reason and never a crash: the text is bounded (kMaxUserPatternTextBytes), nesting is bounded
-// (kMaxUserPatternDepth), numbers are converted without overflow, a string longer than the core keeps is cut after it is checked.
-// Strings must be valid UTF-8; an escaped lone surrogate is refused (it has no UTF-8 form).
+// (kMaxUserPatternDepth), numbers are converted without overflow, and an allocation failure (std::bad_alloc) is a refusal, not an exception.
+// Strings must be valid UTF-8; an escaped lone surrogate is refused (it has no UTF-8 form); so is a text with a trailing NUL byte (it is
+// not whitespace). A UTF-8 byte-order mark at the start is skipped.
 //
 // WRITING emits the CANONICAL form, byte-for-byte the lab's export (`JSON.stringify(toFile(name), null, 2)`):
 //   - keys in the order format, name, [saved,] length, step_size, step_unit, steps; two-space indent; no trailing newline;
@@ -27,11 +28,13 @@
 //     a plain step is `{}`;
 //   - `pick` as an integer 1..8 or the strings low / high / chord, and omitted for `order`;
 //   - strings escaped as JSON.stringify does (\" \\ \b \f \n \r \t, other control characters as \u00xx in lower case, everything
-//     else raw), with invalid UTF-8 in `name` replaced by U+FFFD so the output is always valid text.
+//     else raw), with invalid UTF-8 in `name` replaced by U+FFFD so the output is always valid text;
+//   - `name` trimmed and cut exactly as the reader cuts it (JavaScript's trim set, at most 60 UTF-16 units, a cut inside a surrogate pair
+//     drops the pair, "Untitled" when nothing is left), as the lab's cutName does for its Export and Save.
 // The pattern is validated first (a struct out of range writes what setUserPattern would keep). `saved` is the lab's export date:
 // the core reads no clock, so it is written only when the caller passes one (horde passes none; the lab's date is ignored on read).
-// `name` is written as given; the reader returns it trimmed and cut, so write(read(x)) is byte-identical to x for any x this
-// function wrote from a name the reader could return.
+// Because the writer cuts the name as the reader does, write(read(write(p, n), ...).pattern, ...name) == write(p, n) for every name n
+// (with `saved` empty: the reader does not return `saved`, so a text written with one is not reproduced byte for byte).
 #pragma once
 
 #include <cstddef>
@@ -79,6 +82,9 @@ struct UserTextPlants {
   bool writeAllFields = false;        // the writer emits every step field, not only those that differ from the defaults
   bool writeNoEscape = false;         // the writer does not escape the name
   bool writeNoValidate = false;       // the writer writes the struct as given, out of range and all
+  bool noBomSkip = false;             // a UTF-8 byte-order mark is not skipped (the text is refused)
+  bool splitSurrogatePair = false;    // a name cut inside a surrogate pair keeps a stand-in for the half instead of dropping the pair
+  bool acceptLoneSurrogate = false;   // an escaped lone surrogate is read as U+FFFD instead of refused
 };
 UserPatternRead readUserPattern(std::string_view text, const UserTextPlants& plants);
 std::string writeUserPattern(const UserPattern& pattern, std::string_view name, std::string_view saved, const UserTextPlants& plants);

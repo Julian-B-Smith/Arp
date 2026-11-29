@@ -8,7 +8,7 @@
 //   UT2  each rule of SPEC 4.6's format, one check beside the plant that breaks it (the table `kRules`).
 //   UT3  hostile text: truncated JSON at every cut, every JSON type in every field, huge numbers, deep nesting, long strings, an
 //        oversized text, invalid UTF-8, and a seeded fuzz: a refusal always has a reason, nothing crashes, anything accepted is valid.
-//   UT4  the deliberate differences from the lab (SPEC wins; the core bounds its input), each named.
+//   UT4  the remaining deliberate differences from the lab (the core bounds its input), each named.
 //   UT5  write, read, write is byte-identical; a pattern read from text is what Core::setUserPattern keeps.
 #include "test_user_pattern_text.h"
 
@@ -262,7 +262,26 @@ void testRules() {
       {"trailingGarbageOk", [](UserTextPlants& p) { p.trailingGarbageOk = true; },
        [](const UserTextPlants* p) { return !rd(steps("\"steps\":[]") + " x", p).ok && !rd(steps("\"steps\":[]") + steps("\"steps\":[]"), p).ok && rd(steps("\"steps\":[]") + " \n\t ", p).ok; }},
       {"noNameCap", [](UserTextPlants& p) { p.noNameCap = true; },
-       [](const UserTextPlants* p) { const auto r = rd(steps("\"name\":\"  " + std::string(100, 'a') + "  \",\"steps\":[]"), p); return r.ok && r.name == std::string(60, 'a'); }},
+       [](const UserTextPlants* p) {
+         const auto r = rd(steps("\"name\":\"  " + std::string(100, 'a') + "  \",\"steps\":[]"), p);
+         const UserPattern u;
+         const std::string w = p ? arp::writeUserPattern(u, std::string(100, 'a'), "", *p) : arp::writeUserPattern(u, std::string(100, 'a'));   // the writer cuts as the reader does
+         return r.ok && r.name == std::string(60, 'a') && w.find("\"" + std::string(60, 'a') + "\"") != std::string::npos;
+       }},
+      {"noBomSkip", [](UserTextPlants& p) { p.noBomSkip = true; },
+       [](const UserTextPlants* p) { return rd("\xEF\xBB\xBF" + steps("\"steps\":[]"), p).ok && rd(steps("\"steps\":[]"), p).ok; }},
+      {"splitSurrogatePair", [](UserTextPlants& p) { p.splitSurrogatePair = true; },
+       [](const UserTextPlants* p) {
+         const auto r = rd(steps("\"name\":\"" + std::string(59, 'a') + "\xF0\x9F\x98\x80x\",\"steps\":[]"), p);
+         const auto r2 = rd(steps("\"name\":\"" + std::string(58, 'a') + "\xF0\x9F\x98\x80x\",\"steps\":[]"), p);
+         return r.ok && r.name == std::string(59, 'a') && r2.ok && r2.name == std::string(58, 'a') + "\xF0\x9F\x98\x80";
+       }},
+      {"acceptLoneSurrogate", [](UserTextPlants& p) { p.acceptLoneSurrogate = true; },
+       [](const UserTextPlants* p) {
+         for (const char* esc : {"a\\ud800b", "a\\udc00b", "a\\ud800\\u0041", "a\\ud800", "a\\ud800\\ud800\\udc00"})
+           if (rd(steps(std::string("\"name\":\"") + esc + "\",\"steps\":[]"), p).ok) return false;
+         return rd(steps("\"name\":\"\\ud83d\\ude00\",\"steps\":[]"), p).ok;   // a proper pair reads
+       }},
       {"writeAllFields", [](UserTextPlants& p) { p.writeAllFields = true; },
        [](const UserTextPlants* p) { UserPattern u; u.length = 2; u.steps[1].vel = 30; const std::string t = p ? arp::writeUserPattern(u, "n", "", *p) : arp::writeUserPattern(u, "n"); return t.find("\"vel\": 30") != std::string::npos && t.find("\"gate\"") == std::string::npos && t.find("    {},") != std::string::npos; }},
       {"writeNoEscape", [](UserTextPlants& p) { p.writeNoEscape = true; },
@@ -378,20 +397,9 @@ void testHostile() {
   check(fuzzBad == 0 && fuzzOk > 100 && fuzzOk < fuzzed, "UT3 seeded fuzz: " + std::to_string(fuzzed) + " mutated or random texts (" + std::to_string(fuzzOk) + " still read): none crashes, every refusal has a reason, every reading is valid");
 }
 
-// ---- UT4: the deliberate differences from the lab ----
+// ---- UT4: the remaining deliberate differences from the lab ----
 void testDifferences() {
-  // SPEC 4.6: "an invalid pick or field becomes its default"; the lab coerces JavaScript-style instead (Number("50") = 50, !!null = false)
-  const auto a = arp::readUserPattern(steps("\"length\":1,\"steps\":[{\"vel\":\"50\",\"on\":null,\"tie\":1,\"gate\":true}]"));
-  check(a.ok && a.pattern.steps[0].vel == 100 && a.pattern.steps[0].on && !a.pattern.steps[0].tie && a.pattern.steps[0].gate == 100,
-        "UT4 a field of the wrong type takes its default (the lab reads \"50\" as 50, null as false, true as 1; SPEC 4.6 wins)");
-  const auto b = arp::readUserPattern(steps("\"length\":2,\"steps\":[{\"pick\":\"3\"},{\"pick\":3}]"));
-  check(b.ok && b.pattern.steps[0].pick == arp::kPickOrder && b.pattern.steps[1].pick == 3, "UT4 the string \"3\" is `order`, the integer 3 is pick 3 (the lab reads both as 3; SPEC 4.6: \"anything else is read as order\")");
-  const auto c = arp::readUserPattern("\xEF\xBB\xBF" + steps("\"steps\":[]"));
-  check(c.ok, "UT4 a UTF-8 byte-order mark is skipped (JSON.parse refuses it; the lab's file import strips it first)");
-  const auto d = arp::readUserPattern(steps("\"name\":\"" + std::string(59, 'a') + "\xF0\x9F\x98\x80x\",\"steps\":[]"));
-  check(d.ok && d.name == std::string(59, 'a'), "UT4 a name whose 60th unit would split a surrogate pair is cut before the pair (the lab keeps half of it, a lone surrogate)");
-  const auto e = arp::readUserPattern(steps("\"name\":\"a\\ud800b\",\"steps\":[]"));
-  check(!e.ok && e.reason.find("surrogate") != std::string::npos, "UT4 an escaped lone surrogate is refused (UTF-8 cannot hold it; the lab would keep it)");
+  // The lab's reader reads wrong-typed fields and the string pick "3" as the core does since D-067: those are ordinary UT1 known cases now.
   const auto f = arp::readUserPattern(steps("\"steps\":[]") + std::string(arp::kMaxUserPatternTextBytes, ' '));
   check(!f.ok, "UT4 a text over the size limit is refused (the lab has no limit)");
   const auto g = arp::readUserPattern(steps("\"x\":" + nested(40, "[", "]") + ",\"steps\":[]"));
@@ -445,7 +453,17 @@ void testRoundTrip() {
       if (++bad == 1) firstBad = "round " + std::to_string(round) + (r.ok ? "" : ": " + r.reason);
     }
   }
-  check(bad == 0, "UT5 write, read, write is byte-identical, and the pattern and name survive, over " + std::to_string(n) + " seeded patterns" + (bad ? " (first bad: " + firstBad + ")" : ""));
+  // The writer cuts the name as the reader does, so write(read(write(p, n))) == write(p, n) for ANY name, including ones the reader would trim or cut.
+  const std::vector<std::string> odd = {"", "  ", "  padded  ", std::string(100, 'a'), std::string(59, 'a') + "\xF0\x9F\x98\x80x", std::string(59, 'a') + "\xF0\x9F\x98\x80",
+                                        "\xE3\x80\x80x\xE3\x80\x80", "a\xFF" + std::string(70, 'b'), "\xC2\xA0\xC2\xA0", std::string(40, ' ') + "x" + std::string(40, ' ')};
+  int oddBad = 0;
+  for (const std::string& nm : odd) {
+    const std::string w1 = arp::writeUserPattern(UserPattern{}, nm);
+    const UserPatternRead r1 = arp::readUserPattern(w1);
+    if (!r1.ok || arp::writeUserPattern(r1.pattern, r1.name) != w1) ++oddBad;
+  }
+  check(oddBad == 0, "UT5 write, read, write is byte-identical for names the writer must trim, cut or repair (" + std::to_string(odd.size()) + " odd names)");
+  check(bad == 0, "UT5 for names the reader returns as they are: write, read, write is byte-identical, and the pattern and name survive, over " + std::to_string(n) + " seeded patterns" + (bad ? " (first bad: " + firstBad + ")" : ""));
   // the canonical form's shape, once, in full: the default pattern
   const std::string def = arp::writeUserPattern(UserPattern{}, "Plain");
   std::string want = "{\n  \"format\": \"arp-user-pattern/1\",\n  \"name\": \"Plain\",\n  \"length\": 8,\n  \"step_size\": 12,\n  \"step_unit\": \"semitones\",\n  \"steps\": [\n";

@@ -2,8 +2,8 @@
 // arp/user_pattern_text.h; this file is the how. Off the audio thread: it allocates freely.
 //
 // The JSON reader below is private to this file and bounded by construction: the input is capped before parsing, containers nest
-// at most kMaxUserPatternDepth deep (the parser recurses; the cap is its stack bound), a stored string stops growing at kMaxString
-// bytes (the rest is still scanned and checked), and numbers never go through an overflowing integer path.
+// at most kMaxUserPatternDepth deep (the parser recurses; the cap is its stack bound), so no string can outgrow the input cap, and numbers
+// never go through an overflowing integer path.
 #if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__)
 #error "arp user_pattern_text requires IEEE semantics (isfinite on parsed numbers): build without -ffast-math / -ffinite-math-only"
 #endif
@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <new>
 #include <utility>
 #include <vector>
 
@@ -27,7 +28,6 @@ struct Pl {};
 #define ARP_UTP(name) ((void)pl, false)
 #endif
 
-constexpr std::size_t kMaxString = 1024;   // bytes kept of any one string; the name needs at most 240 (60 units x 4 bytes)
 constexpr double kInt32Span = 1.0e9;       // under noValidate only: keeps the cast to int32 defined
 
 // ---- UTF-8 ----
@@ -76,7 +76,7 @@ struct Value {
   bool b = false;
   bool finite = true;        // Num: false when the text names a number too large for a double (JavaScript reads it as Infinity)
   double num = 0;
-  std::string str;           // Str; at most kMaxString bytes kept
+  std::string str;           // Str
   std::vector<std::string> keys;   // Obj: keys[k] names items[k]; a repeated key is resolved to the LAST, as JSON.parse does
   std::vector<Value> items;        // Arr elements, or Obj values
 };
@@ -86,7 +86,7 @@ class Parser {
   Parser(std::string_view text, const Pl& plants) : s_(text), pl(plants) {}
 
   bool document(Value& out, std::string& why) {
-    if (s_.size() >= 3 && s_.substr(0, 3) == "\xEF\xBB\xBF") i_ = 3;   // a byte-order mark: harmless, and the lab's file reader drops it too
+    if (s_.size() >= 3 && s_.substr(0, 3) == "\xEF\xBB\xBF" && !ARP_UTP(noBomSkip)) i_ = 3;   // a byte-order mark: harmless, and the lab's file reader drops it too
     ok_ = value(out, 1);
     if (ok_) {
       ws();
@@ -240,10 +240,10 @@ class Parser {
   static void put(std::string& out, std::uint32_t cp) {
     char buf[4];
     const int n = encodeUtf8(cp, buf);
-    if (out.size() + static_cast<std::size_t>(n) <= kMaxString) out.append(buf, static_cast<std::size_t>(n));
+    out.append(buf, static_cast<std::size_t>(n));
   }
 
-  // s_[i_] is the opening quote. The string is fully scanned and checked; only its first kMaxString bytes are kept.
+  // s_[i_] is the opening quote.
   bool string(std::string& out) {
     out.clear();
     ++i_;
@@ -268,15 +268,21 @@ class Parser {
           case 'u': {
             std::uint32_t u = 0;
             if (!hex4(u)) return false;
+            // A lone surrogate (JSON.parse keeps it) has no UTF-8 form, so it is refused: a high half must be followed by an escaped low half.
             if (u >= 0xD800 && u <= 0xDBFF) {
               std::uint32_t lo = 0;
-              if (s_.size() - i_ < 2 || s_[i_] != '\\' || s_[i_ + 1] != 'u') return fail("lone surrogate in a \\u escape");
-              i_ += 2;
-              if (!hex4(lo)) return false;
-              if (lo < 0xDC00 || lo > 0xDFFF) return fail("lone surrogate in a \\u escape");
-              u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00);
+              if (s_.size() - i_ >= 2 && s_[i_] == '\\' && s_[i_ + 1] == 'u') {
+                const std::size_t save = i_;
+                i_ += 2;
+                if (!hex4(lo)) return false;
+                if (lo >= 0xDC00 && lo <= 0xDFFF) { u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00); put(out, u); break; }
+                i_ = save;   // the second escape is not a low half: it is read on its own after the refusal below (or the plant)
+              }
+              if (!ARP_UTP(acceptLoneSurrogate)) return fail("lone surrogate in a \\u escape");
+              u = 0xFFFD;
             } else if (u >= 0xDC00 && u <= 0xDFFF) {
-              return fail("lone surrogate in a \\u escape");
+              if (!ARP_UTP(acceptLoneSurrogate)) return fail("lone surrogate in a \\u escape");
+              u = 0xFFFD;
             }
             put(out, u);
             break;
@@ -286,7 +292,7 @@ class Parser {
         continue;
       }
       if (c < 0x80) {
-        if (out.size() < kMaxString) out.push_back(static_cast<char>(c));
+        out.push_back(static_cast<char>(c));
         ++i_;
         continue;
       }
@@ -294,11 +300,11 @@ class Parser {
       const int n = decodeUtf8(s_, i_, cp);
       if (n == 0) {
         if (!ARP_UTP(noUtf8Check)) return fail("invalid UTF-8 in a string");
-        if (out.size() < kMaxString) out.push_back(static_cast<char>(c));
+        out.push_back(static_cast<char>(c));
         ++i_;
         continue;
       }
-      if (out.size() + static_cast<std::size_t>(n) <= kMaxString) out.append(s_.substr(i_, static_cast<std::size_t>(n)));
+      out.append(s_.substr(i_, static_cast<std::size_t>(n)));
       i_ += static_cast<std::size_t>(n);
     }
   }
@@ -352,11 +358,10 @@ std::int32_t pickOf(const Value* v, const Pl& pl) {
   return kPickOrder;
 }
 
-// The name as the lab keeps it: trimmed (JavaScript's trim set), then cut to 60 UTF-16 units (a pair of units is never split, so a
-// name that would end inside one ends before it; the lab would keep half a pair), "Untitled" when nothing is left.
-std::string nameOf(const Value* v, const Pl& pl) {
-  if (v == nullptr || v->kind != Value::Kind::Str) return "Untitled";
-  const std::string& s = v->str;
+// The name as the lab keeps it: trimmed (JavaScript's trim set), then cut to 60 UTF-16 units (a cut that would fall inside a surrogate
+// pair drops the pair, as the lab's cutName drops the orphaned high half), "Untitled" when nothing is left. The READER and the WRITER both
+// apply it, so write(read(write(p, n))) == write(p, n) for every n. `s` must be valid UTF-8 (the reader validated it, the writer repairs it).
+std::string cutName(std::string_view s, const Pl& pl) {
   std::size_t a = 0, b = s.size();
   for (std::uint32_t cp = 0; a < b;) {
     const int n = decodeUtf8(s, a, cp);
@@ -377,11 +382,21 @@ std::string nameOf(const Value* v, const Pl& pl) {
     int n = decodeUtf8(s, k, cp);
     if (n == 0) n = 1;   // only reachable under the noUtf8Check plant
     units += cp >= 0x10000 ? 2 : 1;
-    if (units > kMaxUserPatternNameUnits && !ARP_UTP(noNameCap)) break;
-    out.append(s, k, static_cast<std::size_t>(n));
+    if (units > kMaxUserPatternNameUnits && !ARP_UTP(noNameCap)) {
+      if (ARP_UTP(splitSurrogatePair) && cp >= 0x10000 && units == kMaxUserPatternNameUnits + 1) out += "\xEF\xBF\xBD";   // plant: half a pair kept as a stand-in
+      break;
+    }
+    out.append(s.substr(k, static_cast<std::size_t>(n)));
     k += static_cast<std::size_t>(n);
   }
   return out.empty() ? "Untitled" : out;
+}
+
+// At most `max` bytes of a valid UTF-8 string, cut on a character boundary, for a refusal's reason.
+std::string_view headOf(std::string_view s, std::size_t max) {
+  if (s.size() <= max) return s;
+  while (max > 0 && (static_cast<unsigned char>(s[max]) & 0xC0) == 0x80) --max;
+  return s.substr(0, max);
 }
 
 void refuse(UserPatternRead& r, const std::string& why) {
@@ -402,14 +417,14 @@ UserPatternRead readImpl(std::string_view text, const Pl& pl) {
 
   const Value* fmt = member(root, "format");
   if (!ARP_UTP(acceptAnyFormat) && (fmt == nullptr || fmt->kind != Value::Kind::Str || fmt->str != kUserPatternFormat)) {
-    const std::string shown = fmt == nullptr ? "(none)" : fmt->kind == Value::Kind::Str ? "\"" + fmt->str.substr(0, 40) + "\"" : "(not a string)";
+    const std::string shown = fmt == nullptr ? "(none)" : fmt->kind == Value::Kind::Str ? "\"" + std::string(headOf(fmt->str, 40)) + "\"" : "(not a string)";
     refuse(r, "unsupported format " + shown + "; this reader reads " + kUserPatternFormat);
     return r;
   }
   if (ARP_UTP(unknownFieldFatal)) {
     for (const std::string& k : root.keys)
       if (k != "format" && k != "name" && k != "length" && k != "step_size" && k != "step_unit" && k != "steps") {
-        refuse(r, "unknown field \"" + k.substr(0, 40) + "\"");
+        refuse(r, "unknown field \"" + std::string(headOf(k, 40)) + "\"");
         return r;
       }
   }
@@ -449,7 +464,8 @@ UserPatternRead readImpl(std::string_view text, const Pl& pl) {
     d.pick = pickOf(member(sv, "pick"), pl);
   }
   r.pattern = ARP_UTP(noValidate) ? raw : validatedUserPattern(raw);
-  r.name = nameOf(member(root, "name"), pl);
+  const Value* nm = member(root, "name");
+  r.name = nm != nullptr && nm->kind == Value::Kind::Str ? cutName(nm->str, pl) : "Untitled";
   r.ok = true;
   return r;
 }
@@ -485,6 +501,17 @@ void appendJsonString(std::string& out, std::string_view s, const Pl& pl) {
   out.push_back('"');
 }
 
+// `s` with every invalid UTF-8 byte replaced by U+FFFD, so what is written is always valid text and cutName's precondition holds.
+std::string repaired(std::string_view s) {
+  std::string o;
+  for (std::size_t i = 0; i < s.size();) {
+    std::uint32_t cp = 0;
+    const int n = decodeUtf8(s, i, cp);
+    if (n == 0) { o += "\xEF\xBF\xBD"; ++i; } else { o.append(s.substr(i, static_cast<std::size_t>(n))); i += static_cast<std::size_t>(n); }
+  }
+  return o;
+}
+
 std::string writeImpl(const UserPattern& in, std::string_view name, std::string_view saved, const Pl& pl) {
   UserPattern p = ARP_UTP(writeNoValidate) ? in : validatedUserPattern(in);
   if (p.length > kMaxUserSteps) p.length = kMaxUserSteps;   // only under writeNoValidate: the loop below must not index past the steps array
@@ -493,7 +520,7 @@ std::string writeImpl(const UserPattern& in, std::string_view name, std::string_
   std::string out = "{\n  \"format\": ";
   appendJsonString(out, kUserPatternFormat, pl);
   out += ",\n  \"name\": ";
-  appendJsonString(out, name, pl);
+  appendJsonString(out, cutName(repaired(name), pl), pl);
   if (!saved.empty()) { out += ",\n  \"saved\": "; appendJsonString(out, saved, pl); }
   out += ",\n  \"length\": " + std::to_string(p.length);
   out += ",\n  \"step_size\": " + std::to_string(p.stepSize);
@@ -527,12 +554,23 @@ std::string writeImpl(const UserPattern& in, std::string_view name, std::string_
   return out;
 }
 
+// An allocation failure is a refusal, not an exception through the host's call (the text is capped, but memory can still run out).
+UserPatternRead guarded(std::string_view text, const Pl& pl) {
+  try {
+    return readImpl(text, pl);
+  } catch (const std::bad_alloc&) {
+    UserPatternRead r;
+    r.reason = "out of memory while reading the text";
+    return r;
+  }
+}
+
 }  // namespace
 
-UserPatternRead readUserPattern(std::string_view text) { return readImpl(text, Pl{}); }
+UserPatternRead readUserPattern(std::string_view text) { return guarded(text, Pl{}); }
 std::string writeUserPattern(const UserPattern& pattern, std::string_view name, std::string_view saved) { return writeImpl(pattern, name, saved, Pl{}); }
 #ifdef ARP_PLANTS
-UserPatternRead readUserPattern(std::string_view text, const UserTextPlants& plants) { return readImpl(text, plants); }
+UserPatternRead readUserPattern(std::string_view text, const UserTextPlants& plants) { return guarded(text, plants); }
 std::string writeUserPattern(const UserPattern& pattern, std::string_view name, std::string_view saved, const UserTextPlants& plants) {
   return writeImpl(pattern, name, saved, plants);
 }

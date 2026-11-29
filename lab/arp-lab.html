@@ -2342,10 +2342,10 @@ function draw(seed, x, lane, epoch) {
 // ---- step `pick` (SPEC 4.3) and the user pattern's shape (SPEC 4.6) ----
 const USER_MAX = 16;
 // `pick` is "order" | 1..8 (a number) | "low" | "high" | "chord"; anything else is "order" (SPEC 4.6: unknown pick -> order).
+// Strict like the core (D-067): a number 1..8 or one of the four names; the STRING "3" is not a pick, so it reads as order.
 function normPick(v) {
   if (v === "order" || v === "low" || v === "high" || v === "chord") return v;
-  const x = typeof v === "number" || (typeof v === "string" && /^[1-8]$/.test(v)) ? Number(v) : NaN;
-  return Number.isInteger(x) && x >= 1 && x <= 8 ? x : "order";
+  return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 8 ? v : "order";
 }
 
 // ---- order styles (SPEC 4.2) ----
@@ -2466,14 +2466,16 @@ class ArpCore {
   // Fills `slot` in place from `p` and returns a trimmed plain copy of what was stored.
   _userFill(slot, p) {
     const src = (p && p.steps) || [], d = this.stepDefaults, pd = this.bank.pattern_defaults || ARP_BANK.pattern_defaults;
-    const num = (v, lo, hi, dflt) => { if (v === undefined || v === null) return dflt; const x = Math.round(Number(v)); return Number.isFinite(x) ? clamp(x, lo, hi) : dflt; };
+    // D-067: JSON numbers only (a string, array, boolean or null is the field's default), rounded half up and clamped; booleans likewise.
+    const num = (v, lo, hi, dflt) => { if (typeof v !== "number") return dflt; const x = Math.round(v); return Number.isFinite(x) ? clamp(x, lo, hi) : dflt; };
+    const bool = (v, dflt) => typeof v === "boolean" ? v : dflt;
     slot.n = num(p && p.length !== undefined ? p.length : src.length, 1, USER_MAX, 1);
     slot.step_size = num(p && p.step_size, -48, 48, pd.step_size);                                  // SPEC 4.6: pattern-level step size and unit
     slot.step_unit = p && (p.step_unit === "semitones" || p.step_unit === "degrees") ? p.step_unit : pd.step_unit;
     for (let i = 0; i < USER_MAX; i++) {
       const t = slot.steps[i], r = i < slot.n && src[i] ? src[i] : {};
-      t.on = r.on === undefined ? d.on : !!r.on;
-      t.tie = r.tie === undefined ? d.tie : !!r.tie;
+      t.on = bool(r.on, d.on);
+      t.tie = bool(r.tie, d.tie);
       t.vel = num(r.vel, 0, 200, d.vel);
       t.gate = num(r.gate, 1, 200, d.gate);
       t.step = num(r.step, -8, 8, d.step);
@@ -4449,9 +4451,16 @@ function arpIntsToSettings(a) {
     if (!Array.isArray(obj.steps)) throw new Error("no steps[]");
     return obj;
   }
+  // The name as the library keeps it: trimmed, cut to 60 UTF-16 units, and a cut that lands between the halves of a surrogate pair drops the
+  // orphaned high half (the core's rule; a lone surrogate has no UTF-8 form, so the core refuses it).
+  function cutName(s) {
+    let t = s.trim().slice(0, 60);
+    if (/[\ud800-\udbff]$/.test(t)) t = t.slice(0, -1);
+    return t;
+  }
   function normalizePattern(obj) {
     const c = new ArpCore(); c.setUserPattern(obj); const g = c.getUserPattern();
-    const name = obj && typeof obj.name === "string" && obj.name.trim() ? obj.name.trim().slice(0, 60) : "Untitled";
+    const name = obj && typeof obj.name === "string" && cutName(obj.name) ? cutName(obj.name) : "Untitled";
     return { name, length: g.length, step_size: g.step_size, step_unit: g.step_unit, steps: g.steps };
   }
   function toFile(name) {   // compact arp-user-pattern/1: only fields that differ from step_defaults
@@ -4494,13 +4503,13 @@ function arpIntsToSettings(a) {
   function initLibrary() {
     lib.browser = readStore();
     $("libSave").addEventListener("click", () => {
-      const name = ($("libName").value || "").trim().slice(0, 60) || "My pattern", f = toFile(name);
+      const name = cutName($("libName").value || "") || "My pattern", f = toFile(name);
       const i = lib.browser.findIndex(x => x.name === name);
       if (i >= 0) lib.browser[i] = f; else lib.browser.push(f);
       status(writeStore(lib.browser) ? "Saved \"" + name + "\" in this browser." : lib.storeNote); paintLibrary();
     });
     $("libExport").addEventListener("click", () => {
-      const name = ($("libName").value || "").trim() || "My pattern", f = toFile(name);
+      const name = cutName($("libName").value || "") || "My pattern", f = toFile(name);
       try {
         const url = URL.createObjectURL(new Blob([JSON.stringify(f, null, 2)], { type: "application/json" }));
         const a = h("a", { href: url, download: name.replace(/[^a-z0-9]+/gi, "-").toLowerCase().replace(/^-|-$/g, "") + ".json" });
