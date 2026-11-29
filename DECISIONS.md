@@ -1557,3 +1557,12 @@ errors, not the human's rulings. D-060 stands as ratified; this entry corrects i
 - **The staggered-flip test (the CPU step's criterion 7) stays in 1.0, after the bounds** (by poll, as recommended). SPEC §9's
   four flip groups ship in 1.0 with or without the blend. D-060 had moved it after 1.0 with the blend; the poll never asked.
   **Order now:** bounds, the staggered-flip test, presets, the readiness notice.
+
+## D-062 — The staggered-flip session gets a flip check of its own (RATIFIED by poll, 2026-11-29)
+
+A critic of the session (ACCEPT WITH FIXES, one HIGH) found that the CPU step's criterion 4 cannot be met as written: N1 and G1 cannot
+see a flip fault, because the harness cuts a block at every flip, so every flip-timing or flip-value fault comes out the same at every
+block size and keeps one off per on. The core's existing flip-path plants would all pass the session, and the four plants that fire on it
+are not about flips. **Chosen, as recommended:** add a deterministic check of what each flip may do to sounding notes, and require the
+existing flip-path plants to fail the session through it. Criterion 4 is amended in ROADMAP. Rejected: accepting the session as an
+extra N1/G1 run (little added protection); dropping it.

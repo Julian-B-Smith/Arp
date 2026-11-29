@@ -340,8 +340,11 @@ Scoped at the post-1.0 gate with the human: where the step sequencer begins
   2. N1 holds over it (one terminal per note, with host ids and with id-less refs); G1 holds over it (absolute samples identical at
      block sizes 4096/512/64/7/1, each flip delivered at the same absolute sample at every block size);
   3. coverage counters printed and checked above zero: flips per group, notes sounding at a flip, notes ended by a flip;
-  4. a must-fail plant the session catches that the existing sessions do not (a flip-path bug), plus the existing N1 and G1 plants
-     firing on it;
+  4. **(amended, D-062)** a check of what each flip may do to sounding notes (no chord-stream note cut and re-struck at a flip; an
+     arp-stream note ended at a flip only if it was due, or at `arp_enabled` off or a sync/time switch), and the core's existing
+     flip-path plants (`arpToggleEndsChord`, `chordRestartAll`, `morphSwitchCuts` at least) failing the session through it, plus the
+     existing N1 and G1 plants firing on it. (Was: a new plant only this session catches. A critic showed none exists: the harness
+     cuts a block at every flip, so N1 and G1 cannot see flip timing or values.)
   5. the core's output unchanged: the flag-off digests and goldens do not move, and no core change bar a plant hook.
   **Acceptance for the CPU step:**
   1. the core's blend behind a compile-time flag that defaults off, holding every part that costs real-time CPU or memory: the set input,
