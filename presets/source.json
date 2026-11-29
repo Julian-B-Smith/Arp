@@ -14,6 +14,6 @@
     {"id": "pairs", "name": "Scale Pairs", "set": {"enabled": true, "order": "pairs", "rate": "1/8T", "quantize": "scale", "steps": 2, "step_size": 2, "step_unit": "degrees"}},
     {"id": "stride", "name": "Stride Bass", "set": {"enabled": true, "order": "stride", "pattern": "accent_one", "rate": "1/8", "gate": 60, "repeats": 4}},
     {"id": "stabs", "name": "Chord Stabs", "set": {"enabled": true, "chord_enabled": true, "chord_on3": true, "order": "chord", "pattern": "accent_one", "rate": "1/8", "gate": 40}},
-    {"id": "pedal", "name": "Pedal Pulse", "set": {"enabled": true, "order": "pedal_low", "pattern": "trigger_pulse"}}
+    {"id": "pedal", "name": "Pedal Bar", "set": {"enabled": true, "order": "pedal_low", "pattern": "bar_trigger"}}
   ]
 }

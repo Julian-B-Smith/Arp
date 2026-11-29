@@ -2,8 +2,8 @@
 //
 // Input: the flat lines tools/gen_presets.py --flat writes from presets/factory/*.json, as the files say them (no interpretation):
 //   preset <file stem>
-//   v|a <key> <integer>        a `values` / `absolute` entry (a non-integer is written `?`)
-//   n   <key> <name>           a `names` entry (the rest of the line, so a name may hold any character but a newline)
+//   v|a arp.<key> <integer>        a `values` / `absolute` entry (a non-integer is written `?`)
+//   n   arp.<key> <name>           a `names` entry (the rest of the line, so a name may hold any character but a newline)
 // Each preset is applied key by key with rnd::setParam, which CLAMPS into the key's legal range; the value is then read back with
 // rnd::getParam and must be equal, so a clamped value is caught here and not silently played. Enum names are resolved ONLY through
 // the core's own tables (kOrderNames, kRateNames, ...): a name the core does not hold, such as a rate alias, is refused. Every one of
@@ -100,9 +100,12 @@ inline std::vector<LoadedPreset> loadPresets(std::istream& in) {
     if (line.size() < 4 || line[1] != ' ' || (line[0] != 'v' && line[0] != 'a' && line[0] != 'n')) { error = "unreadable line: " + line; continue; }
     const std::size_t sp = line.find(' ', 2);
     if (sp == std::string::npos) { error = "unreadable line: " + line; continue; }
-    const std::string key = line.substr(2, sp - 2), rest = line.substr(sp + 1);
+    const std::string full = line.substr(2, sp - 2), rest = line.substr(sp + 1);
+    // horde's cascade key for Arp's `order` is `arp.order` (seq 10): a bare key is not one of ours.
+    if (full.rfind("arp.", 0) != 0) { error = "unknown key " + full + " (no arp. prefix)"; continue; }
+    const std::string key = full.substr(4);
     const int i = detail::idOfKey(key);
-    if (i < 0) { error = "unknown key " + key; continue; }
+    if (i < 0) { error = "unknown key " + full; continue; }
     if (given[i]) { error = "key " + key + " given twice"; continue; }
     const detail::Names tbl = detail::enumNames(static_cast<arp::rnd::ParamId>(i));
     if (line[0] == 'n') {

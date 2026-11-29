@@ -21,7 +21,7 @@ Save, load and save again is byte-identical because the loader keeps no state th
 
 Where a key goes (seq 10 + seq 14): the 7 continuous keys in `values` with `basis` 0; the 11 enum keys in `names` by
 name (rate by its MAIN division name, pattern by bank id or `user`), never in `absolute`; every other key in `absolute`
-(ints as themselves, bools as 0 or 1). Keys are bare (`order`, not `arp.order`): `preset.scope` carries the prefix.
+(ints as themselves, bools as 0 or 1). Every key is `arp.<key>` (seq 10: a cascade Preset at scope `arp`, so `order` is `arp.order`), in `names` too; a bare key is refused.
 `names` sits beside `preset` at the top level (seq 14: "a names map beside the Preset"). Every key is present.
 
 Rules (each has a plant): wellformed, module_version, keys, legal, origin, canonical, source, core.
@@ -51,6 +51,7 @@ CHECKER = ROOT / "build" / "core" / "arp_preset_check"
 FORMAT = "horde.module-preset/1"
 TOP_KEYS = ["format", "module", "module_version", "origin_id", "name", "preset", "names"]
 PRESET_KEYS = ["scope", "values", "basis", "absolute"]
+PFX = "arp."   # seq 10: a key `order` at scope `arp` is `arp.order`; every key of values, basis, absolute AND names carries it
 ORIGIN = re.compile(r"^arp\.factory\.([a-z][a-z0-9_]*)$")
 UINT32_MAX = 2**32 - 1
 
@@ -102,10 +103,10 @@ def in_canonical_order(doc: dict, spec: Spec) -> dict:
         pre = ordered(out["preset"], PRESET_KEYS)
         for sec in ("values", "basis", "absolute"):
             if isinstance(pre.get(sec), dict):
-                pre[sec] = ordered(pre[sec], spec.keys)
+                pre[sec] = ordered(pre[sec], [PFX + k for k in spec.keys])
         out["preset"] = pre
     if isinstance(out.get("names"), dict):
-        out["names"] = ordered(out["names"], spec.keys)
+        out["names"] = ordered(out["names"], [PFX + k for k in spec.keys])
     return out
 
 
@@ -127,12 +128,12 @@ def build(entry: dict, spec: Spec) -> dict:
         v = entry["set"].get(k, x["default"])
         sec = spec.section(k)
         if sec == "values":
-            sections["values"][k] = v
-            sections["basis"][k] = 0
+            sections["values"][PFX + k] = v
+            sections["basis"][PFX + k] = 0
         elif sec == "names":
-            sections["names"][k] = v
+            sections["names"][PFX + k] = v
         else:
-            sections["absolute"][k] = int(v) if isinstance(v, bool) else v
+            sections["absolute"][PFX + k] = int(v) if isinstance(v, bool) else v
     return {
         "format": FORMAT,
         "module": "arp",
@@ -246,6 +247,12 @@ def check_file(raw: bytes, spec: Spec) -> list:
         if not all(isinstance(s, dict) for s in secs.values()):
             fail("keys", "values, basis, absolute and names must all be objects")
         else:
+            for sec_name in list(secs):
+                if isinstance(secs[sec_name], dict):
+                    for k in secs[sec_name]:
+                        if not k.startswith(PFX):
+                            fail("keys", "%s key %r has no %r prefix (a bare key is refused)" % (sec_name, k, PFX))
+                    secs[sec_name] = {k[len(PFX):]: v for k, v in secs[sec_name].items() if k.startswith(PFX)}
             cont = [k for k in spec.keys if spec.section(k) == "values"]
             for k in spec.keys:
                 want = spec.section(k)
@@ -438,7 +445,7 @@ def cmd_plant() -> int:
         return go
 
     def delete_key(sec, key):
-        return lambda d: (d["names"] if sec == "names" else d["preset"][sec]).pop(key)
+        return lambda d: (d["names"] if sec == "names" else d["preset"][sec]).pop("arp." + key)
 
     plants = {
         "wellformed: not JSON": ("wellformed", lambda f: f.update({"climb.json": f["climb.json"][:40]})),
@@ -450,33 +457,37 @@ def cmd_plant() -> int:
         "keys: a basis entry missing": ("keys", edit("climb.json", delete_key("basis", "gate"))),
         "keys: an absolute key missing": ("keys", edit("climb.json", delete_key("absolute", "steps"))),
         "keys: an enum name missing": ("keys", edit("climb.json", delete_key("names", "order"))),
-        "keys: a key present twice (text)": ("keys", text("climb.json", '"gate": 80,', '"gate": 80,\n      "gate": 80,')),
-        "keys: a key in two sections": ("keys", edit("climb.json", lambda d: d["preset"]["absolute"].update({"gate": 80}))),
-        "keys: an enum in absolute": ("keys", edit("climb.json", lambda d: (d["names"].pop("order"), d["preset"]["absolute"].update({"order": 0})))),
-        "keys: a continuous key in absolute": ("keys", edit("climb.json", lambda d: (d["preset"]["values"].pop("gate"), d["preset"]["basis"].pop("gate"), d["preset"]["absolute"].update({"gate": 80})))),
-        "keys: an unknown key": ("keys", edit("climb.json", lambda d: d["preset"]["absolute"].update({"mystery": 1}))),
-        "keys: basis not 0": ("keys", edit("climb.json", lambda d: d["preset"]["basis"].update({"gate": 1}))),
-        "legal: value above its range": ("legal", edit("climb.json", lambda d: d["preset"]["values"].update({"gate": 201}))),
-        "legal: value below its range": ("legal", edit("climb.json", lambda d: d["preset"]["absolute"].update({"step_size": -49}))),
-        "legal: a float where an integer belongs": ("legal", text("climb.json", '"gate": 80,', '"gate": 80.0,')),
-        "legal: a bool of 2": ("legal", edit("climb.json", lambda d: d["preset"]["absolute"].update({"enabled": 2}))),
-        "legal: an unknown enum name": ("legal", edit("climb.json", lambda d: d["names"].update({"order": "sideways"}))),
-        "legal: a rate alias, not its main name": ("legal", edit("climb.json", lambda d: d["names"].update({"rate": "1/16D"}))),
-        "legal: seed above uint32": ("legal", edit("climb.json", lambda d: d["preset"]["absolute"].update({"seed": 2**32}))),
+        "keys: a key present twice (text)": ("keys", text("climb.json", '"arp.gate": 80,', '"arp.gate": 80,\n      "arp.gate": 80,')),
+        "keys: a key in two sections": ("keys", edit("climb.json", lambda d: d["preset"]["absolute"].update({"arp.gate": 80}))),
+        "keys: an enum in absolute": ("keys", edit("climb.json", lambda d: (d["names"].pop("arp.order"), d["preset"]["absolute"].update({"arp.order": 0})))),
+        "keys: a continuous key in absolute": ("keys", edit("climb.json", lambda d: (d["preset"]["values"].pop("arp.gate"), d["preset"]["basis"].pop("arp.gate"), d["preset"]["absolute"].update({"arp.gate": 80})))),
+        "keys: an unknown key": ("keys", edit("climb.json", lambda d: d["preset"]["absolute"].update({"arp.mystery": 1}))),
+        "keys: a bare key in values (no arp. prefix)": ("keys", edit("climb.json", lambda d: d["preset"]["values"].update({"gate": d["preset"]["values"].pop("arp.gate")})), "prefix"),
+        "keys: a bare key in names": ("keys", edit("climb.json", lambda d: d["names"].update({"order": d["names"].pop("arp.order")})), "prefix"),
+        "keys: a bare key in absolute": ("keys", edit("climb.json", lambda d: d["preset"]["absolute"].update({"steps": d["preset"]["absolute"].pop("arp.steps")})), "prefix"),
+        "keys: basis not 0": ("keys", edit("climb.json", lambda d: d["preset"]["basis"].update({"arp.gate": 1}))),
+        "legal: value above its range": ("legal", edit("climb.json", lambda d: d["preset"]["values"].update({"arp.gate": 201}))),
+        "legal: value below its range": ("legal", edit("climb.json", lambda d: d["preset"]["absolute"].update({"arp.step_size": -49}))),
+        "legal: a float where an integer belongs": ("legal", text("climb.json", '"arp.gate": 80,', '"arp.gate": 80.0,')),
+        "legal: a bool of 2": ("legal", edit("climb.json", lambda d: d["preset"]["absolute"].update({"arp.enabled": 2}))),
+        "legal: an unknown enum name": ("legal", edit("climb.json", lambda d: d["names"].update({"arp.order": "sideways"}))),
+        "legal: a rate alias, not its main name": ("legal", edit("climb.json", lambda d: d["names"].update({"arp.rate": "1/16D"}))),
+        "legal: seed above uint32": ("legal", edit("climb.json", lambda d: d["preset"]["absolute"].update({"arp.seed": 2**32}))),
         "origin: two files with one origin_id": ("origin", edit("climb.json", lambda d: d.update({"origin_id": "arp.factory.init"})), "is used by"),
         "origin: origin_id not matching the file name": ("origin", edit("climb.json", lambda d: d.update({"origin_id": "arp.factory.other"}))),
         "canonical: 4-space indent": ("canonical", lambda f: f.update({"climb.json": json.dumps(json.loads(f["climb.json"]), indent=4).encode() + b"\n"})),
         "canonical: no trailing newline": ("canonical", lambda f: f.update({"climb.json": f["climb.json"].rstrip(b"\n")})),
         "canonical: keys reordered": ("canonical", edit("climb.json", lambda d: d.update({"names": dict(reversed(list(d["names"].items())))}))),
-        "source: a legal value changed by hand": ("source", edit("climb.json", lambda d: d["preset"]["values"].update({"gate": 79}))),
+        "source: a legal value changed by hand": ("source", edit("climb.json", lambda d: d["preset"]["values"].update({"arp.gate": 79}))),
         "source: a file missing": ("source", lambda f: f.pop("stabs.json")),
         "source: a file not in the source": ("source", lambda f: f.update({"extra.json": f["init.json"]})),
-        "core: a value the core would clamp": ("core", edit("climb.json", lambda d: d["preset"]["values"].update({"gate": 201}))),
-        "core: a name the core refuses (alias)": ("core", edit("climb.json", lambda d: d["names"].update({"rate": "1/16D"}))),
-        "core: a bool the core would clamp": ("core", edit("climb.json", lambda d: d["preset"]["absolute"].update({"enabled": 2}))),
+        "core: a value the core would clamp": ("core", edit("climb.json", lambda d: d["preset"]["values"].update({"arp.gate": 201}))),
+        "core: a name the core refuses (alias)": ("core", edit("climb.json", lambda d: d["names"].update({"arp.rate": "1/16D"}))),
+        "core: a bool the core would clamp": ("core", edit("climb.json", lambda d: d["preset"]["absolute"].update({"arp.enabled": 2}))),
         "core: a key missing": ("core", edit("climb.json", delete_key("absolute", "steps"))),
-        "core: a key twice": ("core", text("climb.json", '"gate": 80,', '"gate": 80,\n      "gate": 80,')),
-        "core: an enum given as a number": ("core", edit("climb.json", lambda d: (d["names"].pop("order"), d["preset"]["absolute"].update({"order": 0})))),
+        "core: a bare key (no arp. prefix)": ("core", edit("climb.json", lambda d: d["preset"]["absolute"].update({"steps": d["preset"]["absolute"].pop("arp.steps")})), "unknown key"),
+        "core: a key twice": ("core", text("climb.json", '"arp.gate": 80,', '"arp.gate": 80,\n      "arp.gate": 80,')),
+        "core: an enum given as a number": ("core", edit("climb.json", lambda d: (d["names"].pop("arp.order"), d["preset"]["absolute"].update({"arp.order": 0})))),
     }
     # The copy used by every plant is the whole shipped set, so `source`, `origin` and `core` see a realistic directory.
     missed = []
