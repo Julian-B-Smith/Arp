@@ -358,6 +358,9 @@ Scoped at the post-1.0 gate with the human: where the step sequencer begins
      phrase onto the listening page; (4) the human's keep/change/drop by ear; (5) then the preset goldens cut (`tools/core_golden.sh`,
      a recorded decision) and the sizes sent to horde (seq 18 item 3).
 
+- **After 1.0 (D-066):** an option for whether re-pressing a latched note releases it (today always on); a new setting, so a
+  `spec/params.json` change, a new `module_version` and a preset migration.
+
 ## Open questions (blocking — ask the human or horde)
 
 - **Q-H1 — which MUST rows bind Arp: ANSWERED by horde (D-015).** horde's `docs/proposals/note-processor-1.0-bar.md` (incl. CPU ≤ 2 % of a min-spec core); it is M3's checklist.

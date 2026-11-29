@@ -1579,3 +1579,13 @@ A critic of the built presets (ACCEPT WITH FIXES, no HIGH) found three things th
   (`octave_leap` unused, `accent_one` twice).
 Also recorded: the `names` map's keys are written `arp.<key>`, like the Preset's (the lead's reading of seq 10/14); horde confirms it,
 and horde's own byte form (key order, number format) for B550's round-trip, in the readiness notice.
+
+## D-066 — The listening sign-off: Stride Bass back to accent_one, octave_leap to Climb; the latch toggle after 1.0 (RATIFIED by poll, 2026-11-29)
+
+The human heard all 32 renders of the shipped core (the 19 feature scenarios and the 13 presets): 27 "sounds right", 4 "not sure",
+1 "something's off" (`traces/2026-11-29-listening-signoff.md`). Each answer as recommended:
+- **Stride Bass returns to `accent_one`;** with `octave_leap` every other chord fell an octave below the bass (E♭2 G2 B♭2 under C3).
+  **Two-Octave Climb takes `octave_leap`,** where one line leaps by octaves, so every note-playing bank pattern is still heard once.
+  Amends D-064's third point.
+- **Re-pressing a latched note to release it becomes optional after 1.0,** not in it: a new setting changes `spec/params.json` and so
+  the `module_version` every horde preset carries, twelve days before the cutoff. A post-1.0 item.

@@ -61,7 +61,7 @@
   },
   "names": {
     "arp.order": "up",
-    "arp.pattern": "none",
+    "arp.pattern": "octave_leap",
     "arp.rate": "1/16",
     "arp.rate_mode": "sync",
     "arp.step_unit": "semitones",

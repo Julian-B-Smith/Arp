@@ -26,7 +26,7 @@ while `octave_leap` was unused and `accent_one` used twice.)
 | # | name | `origin_id` | what changes from the defaults | what it shows |
 |---|---|---|---|---|
 | 0 | Init | `arp.factory.init` | nothing: every key at its default, so the arp is **off** (D-063) | the defaults, as horde's own init may load it |
-| 1 | Two-Octave Climb | `arp.factory.climb` | `steps` 1 (`step_size` +12) | transposition passes |
+| 1 | Two-Octave Climb | `arp.factory.climb` | `steps` 1 (`step_size` +12), `pattern` octave_leap | transposition passes, an octave leap (D-066) |
 | 2 | Bounce Gallop | `arp.factory.gallop` | `order` bounce, `pattern` gallop, `gate` 70 | a step pattern over an order style |
 | 3 | Offbeat Pluck | `arp.factory.offbeat` | `pattern` offbeat, `gate` 35 | short gates, rests |
 | 4 | Played Tresillo | `arp.factory.tresillo` | `order` played, `pattern` three_three_two, `gate` 60 | playing order, a 3-3-2 accent |
@@ -35,7 +35,7 @@ while `octave_leap` was unused and `accent_one` used twice.)
 | 7 | Rolling Walk | `arp.factory.walk` | `order` chord_walk, `pattern` roll_end, `gate` 70 | chord hits inside a run, ratchets |
 | 8 | Sparse Sparkle | `arp.factory.sparkle` | `order` random, `pattern` sparse_chance, `rate` 1/32, `steps` 2, `vel_random` 40, `gate` 50 | probability, range, fast rate |
 | 9 | Scale Pairs | `arp.factory.pairs` | `order` pairs, `rate` 1/8T, `quantize` scale, `steps` 2, `step_size` +2, `step_unit` degrees | dyads, triplets, degree steps in the song scale |
-| 10 | Stride Bass | `arp.factory.stride` | `order` stride, `pattern` octave_leap, `rate` 1/8, `gate` 60, `repeats` 4 | bass and chord, an octave leap, a pattern that stops (D-064) |
+| 10 | Stride Bass | `arp.factory.stride` | `order` stride, `pattern` accent_one, `rate` 1/8, `gate` 60, `repeats` 4 | bass and chord, a pattern that stops (D-066) |
 | 11 | Chord Stabs | `arp.factory.stabs` | `chord_enabled` on, `chord_unit` degrees, `chord_shift1` 2, `chord_shift2` 4, `chord_on3` on, `chord_shift3` 7 (a third, a fifth and an octave up, in scale degrees), `quantize` scale, `order` chord, `pattern` accent_one, `rate` 1/8, `gate` 40 | the chord stage, in the song scale (D-064) |
 | 12 | Pedal Bar | `arp.factory.pedal` | `order` pedal_low, `pattern` bar_trigger | a pedal tone, a trigger on each bar (lane 1) |
 
