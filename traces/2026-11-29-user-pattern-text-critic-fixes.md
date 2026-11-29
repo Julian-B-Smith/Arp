@@ -21,3 +21,5 @@
 - **Silent-SPEC choices still open (for a ruling; SPEC unchanged):** a text with no `steps[]` is refused; `length` present but not a number is 1, absent is the step count; names trimmed with
   JavaScript's whitespace set, cut to 60 UTF-16 units; numbers rounded half up (Math.round) before clamping (SPEC says "clamp", not how a fraction rounds) - recorded as L4.
 - **Verify:** see below, appended at the end of the run.
+
+- **Verify result:** `ARP_JOBS=4 nice -n 10 ./verify fast` on the committed tree 9cc4c58: exit 0; `.harness/last-verify.json` = `{"target":"fast","exit":0,"git":"9cc4c58","ts":"2026-11-29T20:52:43Z","tree":"b81bdc70e78ec46172f9f60ef95be3406b205a91","tree_start":"","gates":[]}`. The commit after it adds only this line to this trace.
