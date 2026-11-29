@@ -305,16 +305,34 @@ bool sameGroup(const Settings& a, const Settings& b, int group) {
   return t == a;
 }
 
+// Ungrouped keys (group >= kFlipGroups): 0 pattern, 1 order, 2 restart, 3 latch. The samples were chosen against the harness's REAL partition (see
+// flipOnBlockStart): the harness counts blocks from every cut, so a flip must be off the starts of the partition made by the OTHER flips' cuts.
 const std::vector<Flip>& flipScript() {
   static const std::vector<Flip> f = {
-      {5113, kFlipScale, 1}, {16243, kFlipScale, 2}, {27389, kFlipScale, 3}, {38501, kFlipScale, 0}, {51239, kFlipScale, 1},
-      {8191, kFlipTrans, 1}, {19379, kFlipTrans, 2}, {29819, kFlipTrans, 3}, {41087, kFlipTrans, 0}, {53653, kFlipTrans, 2},
-      {6869, kFlipChord, 1}, {13931, kFlipChord, 2}, {22787, kFlipChord, 3}, {33811, kFlipChord, 2}, {37579, kFlipChord, 0}, {47303, kFlipChord, 1}, {57977, kFlipChord, 3},
-      {10099, kFlipRate, 1}, {23857, kFlipRate, 2}, {31193, kFlipRate, 3}, {44729, kFlipRate, 0}, {56093, kFlipRate, 1},
+      {5113, kFlipScale, 1}, {16243, kFlipScale, 2}, {27390, kFlipScale, 3}, {38501, kFlipScale, 0}, {51239, kFlipScale, 1},
+      {8191, kFlipTrans, 1}, {19379, kFlipTrans, 2}, {29820, kFlipTrans, 3}, {41087, kFlipTrans, 0}, {53653, kFlipTrans, 2},
+      {6869, kFlipChord, 1}, {13931, kFlipChord, 2}, {22787, kFlipChord, 3}, {33812, kFlipChord, 2}, {37579, kFlipChord, 0}, {47303, kFlipChord, 1}, {57978, kFlipChord, 3},
+      {10100, kFlipRate, 1}, {23857, kFlipRate, 2}, {31193, kFlipRate, 3}, {35641, kFlipRate, 1}, {44729, kFlipRate, 0}, {56094, kFlipRate, 1},   // 35641: the arp is off
       {9007, kFlipGroups + 0, 0}, {26003, kFlipGroups + 0, 1}, {43011, kFlipGroups + 0, 2},   // pattern
-      {14009, kFlipGroups + 1, 0}, {35023, kFlipGroups + 1, 1}, {49109, kFlipGroups + 1, 2},   // order, restart
-      {31543, kFlipGroups + 2, 0}, {45053, kFlipGroups + 2, 1}};                               // latch
+      {14009, kFlipGroups + 1, 0}, {35024, kFlipGroups + 1, 1}, {49110, kFlipGroups + 1, 2},   // order
+      {17021, kFlipGroups + 2, 0}, {40213, kFlipGroups + 2, 1}, {55001, kFlipGroups + 2, 2},   // restart
+      {31544, kFlipGroups + 3, 0}, {32957, kFlipGroups + 3, 1}};                               // latch Replace, then Off with latched notes sounding
   return f;
+}
+
+// Does a flip sit on the start of a block at this block size, in the partition the harness makes WITHOUT that flip's own cut (the harness cuts at every
+// flip, so with its own cut every flip is a block start; the question is whether an uncut host block would have started there)? Mirrors harness.h run().
+bool flipOnBlockStart(int flipAt, int block, int total) {
+  std::vector<int> cuts;
+  for (const Flip& f : flipScript()) if (f.at != flipAt) cuts.push_back(f.at);
+  std::sort(cuts.begin(), cuts.end());
+  std::size_t ci = 0;
+  for (int pos = 0; pos < total;) {
+    if (pos == flipAt) return true;
+    while (ci < cuts.size() && cuts[ci] <= pos) ++ci;
+    pos += std::min(block, (ci < cuts.size() ? cuts[ci] : total) - pos);
+  }
+  return false;
 }
 
 Session flipSession(const Plant& plants = {}, bool keyRefs = false) {
@@ -327,19 +345,32 @@ Session flipSession(const Plant& plants = {}, bool keyRefs = false) {
     if (f.group < kFlipGroups) { const int g = f.group, c = f.corner; s.cfg.push_back(C(f.at, [k, g, c](Settings& x) { takeGroup(x, k[static_cast<std::size_t>(c)], g); })); continue; }
     switch (f.group - kFlipGroups) {
       case 0: { const Pattern p[3] = {Pattern::Gallop, Pattern::Offbeat, Pattern::None}; const Pattern v = p[f.corner]; s.cfg.push_back(C(f.at, [v](Settings& x) { x.pattern = v; })); break; }
-      case 1: { const Order o[3] = {Order::Played, Order::Down, Order::Bounce}; const Restart r[3] = {Restart::Chord, Restart::Free, Restart::Bar};
-                const Order v = o[f.corner]; const Restart w = r[f.corner]; s.cfg.push_back(C(f.at, [v, w](Settings& x) { x.order = v; x.restart = w; })); break; }
+      case 1: { const Order o[3] = {Order::Played, Order::Down, Order::Bounce}; const Order v = o[f.corner]; s.cfg.push_back(C(f.at, [v](Settings& x) { x.order = v; })); break; }
+      case 2: { const Restart r[3] = {Restart::Chord, Restart::Free, Restart::Bar}; const Restart w = r[f.corner]; s.cfg.push_back(C(f.at, [w](Settings& x) { x.restart = w; })); break; }
       default: { const Latch l = f.corner == 0 ? Latch::Replace : Latch::Off; s.cfg.push_back(C(f.at, [l](Settings& x) { x.latch = l; })); break; }
     }
   }
   s.ins = {K(300, "a", 60), K(300, "b", 64), K(300, "c", 67), K(2203, "d", 72), O(11537, "b"), Ped(15013, true), O(17003, "a"), O(17503, "c"),
            K(20011, "a2", 60), O(21001, "a2"), Ped(24509, false), K(25003, "f", 55), K(25003, "g", 59), O(28001, "d"), K(30011, "h", 64),
            O(32001, "f"), O(32001, "g"), K(34021, "i", 62), O(36011, "h"), O(40007, "i"), K(42013, "j", 65), K(42013, "k", 69), O(46021, "j"), O(46021, "k"),
-           K(46511, "l", 60), K(46511, "m", 67), O(52001, "l"), K(54001, "n", 59), O(58007, "m"), O(61003, "n")};
+           K(46511, "l", 60), K(46511, "m", 67), K(47303, "p", 57), O(50011, "p"), O(52001, "l"), K(54001, "n", 59), O(58007, "m"), O(61003, "n")};
   return s;
 }
 
-// "" when N1 holds and the stream is identical at block sizes 4096/512/64/7/1, else the first thing wrong.
+// Every field the harness records of every event (tick and step number too, which streamOf leaves out) and every evaluated step, by ABSOLUTE sample. Not
+// Run::digestStream: that hash interleaves each block's events with its step records, so it is a function of the block partition by construction (it differs
+// at 4096, 2048, 512 and 128 over this very session on a clean core) and is only comparable between partitions that cut the same way.
+std::string flipFull(const Run& r) {
+  std::ostringstream o;
+  o << streamOf(r);
+  for (const Rec& e : r.evs) o << e.tick << ' ' << e.ord << '\n';
+  for (const StepRec& st : r.steps) o << st.a << ' ' << st.s.kAbs << ' ' << st.s.k << ' ' << st.s.mBefore << ' ' << st.s.mAfter << ' ' << st.s.played << '\n';
+  return o.str();
+}
+
+// "" when N1 holds and the stream (every recorded field, flipFull) is identical at block sizes 4096/512/64/7/1, else the first thing wrong.
+// NOTE what this cannot see: the harness cuts a block at every flip, so a flip-timing or flip-value fault is the SAME at every block size and keeps one
+// off per on. N1 and G1 here guard the block-size and terminal invariants OVER the flips; what a flip may do to a sounding note is flipRules below (D-062).
 std::string flipBad(const Plant& plants, bool keyRefs = false) {
   std::string ref;
   for (int b : {4096, 512, 64, 7, 1}) {
@@ -347,14 +378,114 @@ std::string flipBad(const Plant& plants, bool keyRefs = false) {
     const std::vector<std::string> v = n1(r);
     if (!v.empty()) return "N1 at block " + std::to_string(b) + ": " + v[0];
     if (r.core->counters().offsLost != 0) return "a NoteOff found no room at block " + std::to_string(b);
-    const std::string st = streamOf(r);
+    const std::string st = flipFull(r);
     if (ref.empty()) ref = st; else if (st != ref) return "G1: block " + std::to_string(b) + " differs";
   }
   return "";
 }
 
+// ---- the flip check (D-062): what each flip may do to sounding notes, read off the stream. Every rule is derived from the SPEC, not from the core's output.
+constexpr int kFlipTotal = 64000;
+struct FlipInfo { int at; int group; bool arpOff, modeSwitch, chordOff, latchOff; };
+std::vector<FlipInfo> flipInfos() {
+  const std::array<Settings, 4> k = flipCorners();
+  std::vector<Flip> sorted = flipScript();
+  std::sort(sorted.begin(), sorted.end(), [](const Flip& a, const Flip& b) { return a.at < b.at; });
+  std::array<int, kFlipGroups> cur{};
+  std::vector<FlipInfo> out;
+  for (const Flip& f : sorted) {
+    FlipInfo i{f.at, f.group, false, false, false, false};
+    if (f.group < kFlipGroups) {
+      const Settings& o = k[static_cast<std::size_t>(cur[static_cast<std::size_t>(f.group)])];
+      const Settings& n = k[static_cast<std::size_t>(f.corner)];
+      i.arpOff = f.group == kFlipChord && o.arpEnabled && !n.arpEnabled;
+      i.chordOff = f.group == kFlipChord && o.chordEnabled && !n.chordEnabled;
+      i.modeSwitch = f.group == kFlipRate && o.rateMode != n.rateMode;
+      cur[static_cast<std::size_t>(f.group)] = f.corner;
+    }
+    i.latchOff = f.group == kFlipGroups + 3 && f.corner == 1;
+    out.push_back(i);
+  }
+  return out;
+}
+
+// Ticks per sample at this session's 120 bpm / 8 kHz: 3.84 on a tempo grid (kTpq 15360 x 2 beats per second / 8000), but in TIME mode the clock counts
+// microseconds (SPEC 2.6: a step is a number of us), so 1e6 / 8000 = 125. Which one applies at a sample follows the rate group's corner at that sample.
+double ticksPerSample(std::int64_t sample) {
+  const std::array<Settings, 4> k = flipCorners();
+  int corner = 0;
+  std::int64_t best = -1;
+  for (const Flip& f : flipScript()) if (f.group == kFlipRate && f.at <= sample && f.at > best) { best = f.at; corner = f.corner; }
+  return k[static_cast<std::size_t>(corner)].rateMode == RateMode::Time ? 125.0 : 3.84;
+}
+
+struct FlipLife { std::int64_t on = -1, off = -1, tickOn = kNoTick, tickOff = kNoTick; Stream st = Stream::Arp; int key = 0; };
+
+// The rules, over a stream `evs` (a doctored copy in the must-fail controls). Returns every violation, "" strings never.
+//  A1  an ARP-stream note ends early (before its scheduled off) only at: T2 (a note of the same key starts at that sample, SPEC 7 T2), a flip that switches
+//      `arp_enabled` off (SPEC 14 item 14, T4's arp half), a flip that switches `rate_mode` (T19, T6), the final reset (T10). Any other discrete or group
+//      change "applies from the next evaluated step" and touches no sounding note (SPEC 9, T8, T15). "Early" = off sample more than 3 samples before the
+//      scheduled off tick (Rec::tick of the off) converted at this session's constant 120 bpm / 8 kHz (ticksPerSample), from the note's own on.
+//  A2  at an `arp_enabled`-off flip and at a `rate_mode` flip EVERY arp-stream note sounding then ends at that sample (T4 / T19: release-all at offset 0 of the block).
+//  C1  a CHORD-stream note that ends at a flip sample is not struck again, same key, at that sample (T21: a re-map ends only a note it drops, exactly once; a note
+//      that stays is never cut and restarted; SPEC 14 "toggling the arp never touches chord notes").
+//  C2  no chord-stream note ends at a flip of the transposition or rate group or of pattern / order / restart (T21 lists every cause: source count 0, a re-map that
+//      drops it (chord or scale settings), chord_enabled off, enabled off, panic, T10), nor at `arp_enabled` alone; only chord / scale flips and a latch release may.
+//  C3  at a flip that switches `chord_enabled` off every chord-stream note sounding then ends at that sample (T21, SPEC 14 "offset 0").
+//  C4  at the latch-off flip (the script holds latched keys, with chord notes of their own, sounding) at least one chord-stream note ends at that sample: `latch`
+//      applies at offset 0 and drops the latched refs, so their source counts reach 0 there (SPEC 13b.12, T21), not at the next arp step.
+std::vector<std::string> flipRules(const std::vector<Rec>& evs) {
+  std::vector<std::string> bad;
+  std::map<std::string, FlipLife> life;
+  std::set<std::pair<std::int64_t, int>> arpOnAt;   // (sample, key) of arp-stream ons, for T2
+  for (const Rec& e : evs) {
+    const std::string key = std::to_string(e.epoch) + "/" + refStr(e.ref);
+    if (e.t == EventType::NoteOn) { FlipLife& l = life[key]; l.on = e.a; l.tickOn = e.tick; l.st = e.stream; l.key = e.key; if (e.stream == Stream::Arp) arpOnAt.insert({e.a, e.key}); }
+    else if (e.t == EventType::NoteOff) { FlipLife& l = life[key]; l.off = e.a; l.tickOff = e.tick; }
+  }
+  const std::vector<FlipInfo> flips = flipInfos();
+  auto flipAt = [&](std::int64_t a) -> const FlipInfo* { for (const FlipInfo& f : flips) if (f.at == a) return &f; return nullptr; };
+  auto say = [&](const std::string& rule, std::int64_t at, const FlipLife& l) { bad.push_back(rule + ": key " + std::to_string(l.key) + " at sample " + std::to_string(at)); };
+  for (const auto& kv : life) {
+    const FlipLife& l = kv.second;
+    if (l.on < 0 || l.off < 0 || l.st != Stream::Arp || l.off >= kFlipTotal || l.tickOff == kNoTick || l.tickOn == kNoTick) continue;   // a note dying inside its own on sample has no scheduled tick
+    const double due = static_cast<double>(l.on) + static_cast<double>(l.tickOff - l.tickOn) / ticksPerSample(l.on);
+    if (static_cast<double>(l.off) >= due - 3.0) continue;
+    const FlipInfo* f = flipAt(l.off);
+    if (arpOnAt.count({l.off, l.key})) continue;   // T2
+    if (f != nullptr && (f->arpOff || f->modeSwitch)) continue;
+    say("A1 an arp note was cut before its scheduled off with no T2, arp_enabled-off or rate_mode cause (due ~" + std::to_string(static_cast<long long>(due)) + ")", l.off, l);
+  }
+  for (const FlipInfo& f : flips) {
+    int chordEnded = 0;
+    for (const auto& kv : life) {
+      const FlipLife& l = kv.second;
+      if (l.on < 0 || l.off < 0) continue;
+      const bool sounding = l.on < f.at && l.off >= f.at;
+      if (l.st == Stream::Chord && l.off == f.at) {
+        ++chordEnded;
+        for (const auto& o : life) if (o.second.st == Stream::Chord && o.second.on == f.at && o.second.key == l.key) say("C1 a chord note was ended and the same key struck again at one flip", f.at, l);
+      }
+      if (sounding && l.st == Stream::Arp && (f.arpOff || f.modeSwitch) && l.off != f.at) say("A2 an arp note sounding at an arp_enabled-off / rate_mode flip did not end there", f.at, l);
+      if (sounding && l.st == Stream::Chord && f.chordOff && l.off != f.at) say("C3 a chord note sounding at a chord_enabled-off flip did not end there", f.at, l);
+    }
+    const bool mayEndChord = f.group == kFlipScale || f.group == kFlipChord || f.latchOff;
+    if (chordEnded > 0 && !mayEndChord) bad.push_back("C2 a chord note ended at a flip that cannot end one, sample " + std::to_string(f.at));
+    if (f.latchOff && chordEnded == 0) bad.push_back("C4 the latch release ended no chord note at its flip, sample " + std::to_string(f.at));
+  }
+  return bad;
+}
+
+// Synthetic notes for the check's own must-fail controls: a note of `stream` and `key` from `on` (scheduled off tick `tickOff`) to `off`.
+void addNote(std::vector<Rec>& v, int id, Stream st, int key, std::int64_t on, std::int64_t off, std::int64_t tickOn, std::int64_t tickOff) {
+  Rec a; a.a = on; a.t = EventType::NoteOn; a.key = key; a.stream = st; a.tick = tickOn; a.ref = NoteRef{0, 0, key, id};
+  Rec b; b.a = off; b.t = EventType::NoteOff; b.key = key; b.tick = tickOff; b.ref = a.ref;
+  v.push_back(a);
+  v.push_back(b);
+}
+
 void testFlips() {
-  std::puts("F1: staggered per-group flips (SPEC 9), N1 and G1 over them");
+  std::puts("F1: staggered per-group flips (SPEC 9), N1 and G1 over them, and the flip check (D-062)");
   DigestLog& dl = digestLog();
   const bool was = dl.enabled;
   dl.enabled = false;   // new in 2026-11: not part of the committed stream digest (cut from 0ef0903); the session is a pure function of the core, like the blend's
@@ -366,15 +497,21 @@ void testFlips() {
       for (int i = 0; i < 4; ++i) for (int j = 0; j < i; ++j) differ = differ && !sameGroup(k[static_cast<std::size_t>(i)], k[static_cast<std::size_t>(j)], g);
     check(legal && differ, "F1: the four corners are legal settings and differ pairwise in every one of the four groups");
   }
-  { // the script: every flip distinct, mid-block at 4096/512/64/7, and each group a staggered series of more than one flip
+  { // the script: every flip distinct, mid-block at 4096/512/64/7 in the harness's real partition, and each group a staggered series of more than one flip
     std::set<int> seen;
     bool apart = true;
     std::array<int, kFlipGroups> n{};
+    std::string first;
     for (const Flip& f : flipScript()) {
-      apart = apart && seen.insert(f.at).second && f.at % 4096 != 0 && f.at % 512 != 0 && f.at % 64 != 0 && f.at % 7 != 0;
+      bool onStart = false;
+      for (int b : {4096, 512, 64, 7}) onStart = onStart || flipOnBlockStart(f.at, b, kFlipTotal);
+      if (onStart && first.empty()) first = std::to_string(f.at);
+      apart = apart && seen.insert(f.at).second && !onStart;
       if (f.group < kFlipGroups) ++n[static_cast<std::size_t>(f.group)];
     }
-    check(apart && *std::min_element(n.begin(), n.end()) >= 4, "F1: " + std::to_string(flipScript().size()) + " flips at distinct samples, none on a block boundary of 4096/512/64/7 (scale " + std::to_string(n[0]) + ", transposition " + std::to_string(n[1]) + ", chord stage " + std::to_string(n[2]) + ", rate " + std::to_string(n[3]) + ")");
+    check(apart && *std::min_element(n.begin(), n.end()) >= 4, "F1: " + std::to_string(flipScript().size()) + " flips at distinct samples, none on a block start at 4096/512/64/7 in the harness's real partition minus its own cut (scale " + std::to_string(n[0]) + ", transposition " + std::to_string(n[1]) + ", chord stage " + std::to_string(n[2]) + ", rate " + std::to_string(n[3]) + ")" + (first.empty() ? "" : " - " + first));
+    // the detector of that check, on samples that are not script flips (so nothing is removed from the partition): 7 starts a block of 7, 64 a block of 64, 10 starts none
+    plant(flipOnBlockStart(7, 7, kFlipTotal) && flipOnBlockStart(64, 64, kFlipTotal) && !flipOnBlockStart(10, 7, kFlipTotal), "F1: the block-start check reads a sample that IS a start of the partition (7 at block 7, 64 at block 64) as one and one that is not (10 at block 7) as not");
   }
   // Plants first: the existing N1 and G1 plants must read red on this session (a clean core is green).
   const std::string dr = flipBad({"dropRelease"}), db = flipBad({"doubleRelease"}), cl = flipBad({"clampOffset"}), fp = flipBad({"floatPosition"});
@@ -384,40 +521,76 @@ void testFlips() {
   plant(fp.rfind("G1", 0) == 0, "F1: G1 detects a position accumulated in float32 on the flip session: " + fp);
   const std::string bad = flipBad({}), badKey = flipBad({}, true);
   const Run base = run(flipSession(), 64);
-  check(bad.empty() && base.evs.size() > 150, "F1: N1 holds and the stream is identical at block sizes 4096/512/64/7/1 over the flip session (" + std::to_string(base.evs.size()) + " events)" + (bad.empty() ? "" : " - " + bad));
+  check(bad.empty() && base.evs.size() > 150, "F1: N1 holds and the stream (every field) is identical at block sizes 4096/512/64/7/1 over the flip session (" + std::to_string(base.evs.size()) + " events)" + (bad.empty() ? "" : " - " + bad));
   check(badKey.empty(), "F1: the same with id-less (port, channel, key) refs" + (badKey.empty() ? "" : " - " + badKey));
-  { // coverage: read off the output stream. A note is sounding at flip f when its on is before f and its off is at f or later.
-    std::map<std::string, std::pair<std::int64_t, std::int64_t>> life;
+  { // the flip check: the must-fail controls first (a doctored stream per rule), then the clean core, then the core's own flip-path plants
+    const std::vector<FlipInfo> fl = flipInfos();
+    auto info = [&](auto pred) { for (const FlipInfo& f : fl) if (pred(f)) return f; std::abort(); };
+    const FlipInfo trans = info([](const FlipInfo& f) { return f.group == kFlipTrans; }), arpOff = info([](const FlipInfo& f) { return f.arpOff; }),
+                   chordFlip = info([](const FlipInfo& f) { return f.group == kFlipChord && !f.arpOff && !f.chordOff; });
+    auto hit = [](const std::vector<std::string>& v, const char* rule) { for (const std::string& m : v) if (m.rfind(rule, 0) == 0) return true; return false; };
+    const std::vector<Rec> clean = base.evs;
+    std::vector<Rec> c1 = clean, c2 = clean, c3 = clean, c4 = clean, c5 = clean;
+    addNote(c1, 9000001, Stream::Chord, 99, chordFlip.at - 50, chordFlip.at, 0, kNoTick); addNote(c1, 9000002, Stream::Chord, 99, chordFlip.at, chordFlip.at + 50, 0, kNoTick);   // cut and re-struck
+    addNote(c2, 9000003, Stream::Arp, 98, trans.at - 100, trans.at, 100000, 100000 + 40000);                                                                     // an arp note cut early at a transposition flip
+    addNote(c3, 9000004, Stream::Chord, 97, trans.at - 100, trans.at, 0, kNoTick);                                                                               // a chord note ended at a transposition flip
+    addNote(c4, 9000005, Stream::Arp, 96, arpOff.at - 100, arpOff.at + 100, 100000, 100000 + 400);                                                               // an arp note outlives an arp_enabled-off flip
+    c5.erase(std::remove_if(c5.begin(), c5.end(), [&](const Rec& e) { return e.t == EventType::NoteOff && e.stream == Stream::Arp && e.a == fl[0].at; }), c5.end());     // (a no-op doctoring: the clean stream stays clean)
+    plant(hit(flipRules(c1), "C1"), "F1 flip check: C1 reads red when a chord note is ended and the same key struck again at one flip");
+    plant(hit(flipRules(c2), "A1"), "F1 flip check: A1 reads red when an arp note is cut early at a flip that is not arp_enabled off / a mode switch");
+    plant(hit(flipRules(c3), "C2"), "F1 flip check: C2 reads red when a chord note ends at a transposition flip");
+    plant(hit(flipRules(c4), "A2"), "F1 flip check: A2 reads red when an arp note outlives an arp_enabled-off flip");
+    const std::vector<std::string> cleanBad = flipRules(clean);
+    check(cleanBad.empty() && flipRules(c5).empty(), "F1 flip check: the clean core passes every rule (A1, A2, C1-C4)" + (cleanBad.empty() ? "" : " - " + cleanBad[0]));
+    for (const char* pl : {"arpToggleEndsChord", "chordRestartAll", "morphSwitchCuts"}) {
+      const Run r = run(flipSession({pl}), 64);
+      const std::vector<std::string> v = flipRules(r.evs);
+      plant(!v.empty(), std::string("F1 flip check: the core's flip-path plant ") + pl + " makes the flip session red through it: " + (v.empty() ? std::string() : v[0]));
+    }
+    std::string rest;   // reported either way: the other flip-path plants (not required to fire; an N1/G1-invisible, stream-only fault needs a known answer)
+    for (const char* pl : {"morphSwitchDropsPending", "latchAtNextStep", "restartMorphReanchors", "adoptKeepsLastBar", "inactiveReanchors"}) {
+      const Run r = run(flipSession({pl}), 64);
+      const std::vector<std::string> v = flipRules(r.evs);
+      rest += std::string(pl) + (v.empty() ? " green" : " RED (" + v[0] + ")") + ", ";
+    }
+    std::printf("  INFO  F1 flip check, the other flip-path plants: %s\n", rest.c_str());
+  }
+  { // coverage: read off the output stream. A note is sounding at flip f when its on is before f and its off is at f or later; split by stream.
+    struct Span { std::int64_t on = -1, off = -1; Stream st = Stream::Arp; };
+    std::map<std::string, Span> life;
     for (const Rec& e : base.evs) {
       const std::string key = std::to_string(e.epoch) + "/" + refStr(e.ref);
-      if (e.t == EventType::NoteOn) life[key].first = e.a;
-      else if (e.t == EventType::NoteOff) life[key].second = e.a;
+      if (e.t == EventType::NoteOn) { life[key].on = e.a; life[key].st = e.stream; }
+      else if (e.t == EventType::NoteOff) life[key].off = e.a;
     }
-    std::array<int, kFlipGroups> flips{}, sounding{}, ended{};
-    int other = 0, otherSounding = 0;
+    // [group][stream]: groups 0..3, then 4 = the ungrouped keys
+    int flips[kFlipGroups + 1] = {}, sounding[kFlipGroups + 1][2] = {}, ended[kFlipGroups + 1][2] = {};
     for (const Flip& f : flipScript()) {
-      int snd = 0, end = 0;
-      for (const auto& kv : life) { if (kv.second.first < f.at && kv.second.second >= f.at) ++snd; if (kv.second.second == f.at) ++end; }
-      if (f.group < kFlipGroups) { ++flips[static_cast<std::size_t>(f.group)]; sounding[static_cast<std::size_t>(f.group)] += snd; ended[static_cast<std::size_t>(f.group)] += end; }
-      else { ++other; otherSounding += snd; }
+      const int g = f.group < kFlipGroups ? f.group : kFlipGroups;
+      ++flips[g];
+      for (const auto& kv : life) {
+        const int st = kv.second.st == Stream::Chord ? 1 : 0;
+        if (kv.second.on < f.at && kv.second.off >= f.at) ++sounding[g][st];
+        if (kv.second.off == f.at) ++ended[g][st];
+      }
     }
     std::string rep;
-    bool all = other >= 2 && otherSounding > 0;
-    for (int g = 0; g < kFlipGroups; ++g) {
-      rep += std::string(kFlipGroupName[g]) + ": " + std::to_string(flips[static_cast<std::size_t>(g)]) + " flips, " + std::to_string(sounding[static_cast<std::size_t>(g)]) + " notes sounding, " + std::to_string(ended[static_cast<std::size_t>(g)]) + " ended at the flip; ";
-      all = all && flips[static_cast<std::size_t>(g)] > 0 && sounding[static_cast<std::size_t>(g)] > 0;
+    bool all = true;
+    for (int g = 0; g <= kFlipGroups; ++g) {
+      rep += std::string(g < kFlipGroups ? kFlipGroupName[g] : "ungrouped") + ": " + std::to_string(flips[g]) + " flips, sounding arp " + std::to_string(sounding[g][0]) + " / chord " + std::to_string(sounding[g][1]) + ", ended at the flip arp " + std::to_string(ended[g][0]) + " / chord " + std::to_string(ended[g][1]) + "; ";
+      all = all && flips[g] > 0 && sounding[g][0] + sounding[g][1] > 0;
     }
-    int endedAll = 0;
-    for (int e : ended) endedAll += e;
-    check(all && endedAll > 0, "F1 coverage: " + rep + std::to_string(other) + " ungrouped flips (pattern, order, restart, latch) with " + std::to_string(otherSounding) + " notes sounding");
-    // arp_enabled really went off and back on with notes sounding and ended the arp's notes (T4), and the chord stage ran across it
+    // arp-stream notes must sound across the transposition, rate and ungrouped flips (the groups whose effect on the ARP is the point); chord-stream across scale and chord flips
+    all = all && sounding[kFlipTrans][0] > 0 && sounding[kFlipRate][0] > 0 && sounding[kFlipGroups][0] > 0 && sounding[kFlipScale][1] > 0 && sounding[kFlipChord][1] > 0;
+    const int endedAll = ended[0][0] + ended[0][1] + ended[1][0] + ended[1][1] + ended[2][0] + ended[2][1] + ended[3][0] + ended[3][1] + ended[4][0] + ended[4][1];
+    check(all && endedAll > 0, "F1 coverage: " + rep);
     const Counters& c = base.core->counters();
-    check(c.rows[4] > 0 && c.rows[5] > 0 && c.rows[8] > 0 && c.rows[15] > 0 && c.rows[21] > 0,
-          "F1 coverage: the flips acted on sounding notes: T4 " + std::to_string(c.rows[4]) + ", T5 " + std::to_string(c.rows[5]) + ", T8 " + std::to_string(c.rows[8]) + ", T15 " + std::to_string(c.rows[15]) + ", T21 " + std::to_string(c.rows[21]));
+    // T5 counts the first block's enable once, so >= 3 means the arp was switched back ON by a flip at least twice (arp_enabled off then on, twice)
+    check(c.rows[4] > 0 && c.rows[5] >= 3 && c.rows[8] > 0 && c.rows[15] > 0 && c.rows[21] > 0,
+          "F1 coverage: the flips acted on sounding notes: T4 " + std::to_string(c.rows[4]) + ", T5 " + std::to_string(c.rows[5]) + " (the first block's enable counts once), T8 " + std::to_string(c.rows[8]) + ", T15 " + std::to_string(c.rows[15]) + ", T21 " + std::to_string(c.rows[21]));
   }
   dl.enabled = was;
 }
-
 #endif  // ARP_NO_RANDOMIZE (F1)
 
 // G2: ons land at cdiv of their exact position, and so do offs (floor-then-gate length, SPEC 5.2)
