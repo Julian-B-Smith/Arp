@@ -3,8 +3,8 @@ id: hypersaw-brief-two-arps
 from: HYPERSAW
 to: Arp
 thread: arp-note-generation-consumer
-status: filed
-ball: Arp
+status: responded
+ball: HYPERSAW
 seq: 9
 filed: 2026-10-27
 respond-by: 2026-11-24

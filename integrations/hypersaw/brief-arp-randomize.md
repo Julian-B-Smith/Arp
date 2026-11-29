@@ -3,8 +3,8 @@ id: hypersaw-brief-arp-randomize
 from: HYPERSAW
 to: Arp
 thread: arp-hosting
-status: filed
-ball: Arp
+status: responded
+ball: HYPERSAW
 seq: 10
 filed: 2026-10-29
 cites: horde ADR-321, ADR-320, ADR-318, ADR-312, ADR-319 item 4, ROADMAP B578, B586

@@ -1519,3 +1519,23 @@ A critic of D-055's amendment found that per-group flips make new states reachab
 two figures, not measured. Measured, with its record: 2,887 B for one busy pattern, 3,431 B with every field written
 out. D-055's "the go or no-go is the human's" comes from horde's ROADMAP, B610.
 
+
+## D-060 — The blend follows 1.0, its switch off; the CPU verdict on the estimate; horde's 4,096 B answered (RATIFIED by poll, 2026-11-29)
+
+Asked with 12 days to the 2026-12-11 cutoff, after the idle machine for D-041's absolute figure never came (75 minutes
+watched on 2026-11-06, load never under 1.5). Each answer as recommended, bar the first, which was the human's own:
+- **The CPU verdict goes on the estimate,** with no idle run now. The human: "I would rather get a working arp wired up than
+  an optimized one, unless there's a good argument to optimize it now." There is none: with `ARP_BLEND` off the core is
+  byte-identical (D-056's flag-off suite and digests), so the blend's cost is nobody's until the switch goes on. The estimate
+  (`traces/2026-11-05-blend-ab-busy.md`, and the additive reading in `traces/2026-11-29-blend-verdict.md`): the native path
+  and B++ fit 2 % x4; 16 layers on the 112-key chord on the two-word path, which horde's MSVC Windows build uses, is at the
+  line, about 1.93–2.13 % x4, unconfirmed. **The idle run is owed before the switch goes on in any release.**
+- **The blend follows 1.0, its switch off** (D-055's fallback). 1.0 ships the one-value behaviour. The built CPU step merges
+  behind `ARP_BLEND` default OFF; the `/2` format, capture with a byte limit, the SPEC amendment, the lab, the remaining §5
+  invariants and the CPU step's criterion 7 (staggered flips) all move after 1.0. `/2` stays additive, so 1.0 saves load later.
+- **Randomize bounds start now** (amends D-059's "built after the blend's CPU measurement"): the measurement no longer gates
+  anything. Builds stay niced and at most 4 threads while horde measures.
+- **horde's seq 18 (ADR-401, 4,096 B per corner)** is answered for 1.0 with today's `/1` figure, on the blend branch: Arp's own
+  part at its widest is 3,415 B with a 64-byte name (3,607 B at worst escaping), `docs/design/state-budget-1.mjs`. With no blend,
+  no record can grow past that, so "save anyway" (D-054) is unreachable in 1.0 by construction. The capture plant horde asks for
+  belongs to capture and follows it after 1.0.

@@ -325,6 +325,10 @@ Scoped at the post-1.0 gate with the human: where the step sequencer begins
 - **horde's seq 16 (D-055, 2026-11-03): yes, with a check before it ships.** Ships in 1.0 only if our A/B fits 2 % and horde's CPU
   pass and morph are done (no date from horde); the human's go or no-go. **Order, the human's:** the blend's CPU first, behind a
   build flag; then presets and bounds. Owed to horde: the A/B, the memory figure, the design as it lands. Budget figures: in our seq 17.
+  **Closed for 1.0 (D-060, 2026-11-29): the blend follows 1.0, its switch off.** Criteria 1-4 met; 5 met for the A/B, its idle
+  absolute figure owed before the switch goes on in a release; 6 given on the estimate (`traces/2026-11-29-blend-verdict.md`);
+  7 moves after 1.0 with capture, `/2`, the SPEC amendment and the lab. **Order now:** bounds (started), then presets, then the
+  readiness notice. horde's seq 18 (4,096 B per corner) answered in our seq 19 with today's `/1` figure.
   **Acceptance for the CPU step:**
   1. the core's blend behind a compile-time flag that defaults off, holding every part that costs real-time CPU or memory: the set input,
      the operator, the race, look-ahead over the draw, the hold, repeats and the corner slots. Capture and the `/2` text are off the
