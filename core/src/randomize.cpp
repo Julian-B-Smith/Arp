@@ -55,12 +55,53 @@ i64 clampv(i64 x, i64 lo, i64 hi) { return x < lo ? lo : x > hi ? hi : x; }
 // r / 2^32 below pm / 1000, exactly as SPEC 15.2 states it: r < floor(pm * 2^32 / 1000).
 bool below(u32 r, u32 pm) { return static_cast<u64>(r) < ((static_cast<u64>(pm) << 32) / 1000u); }
 
+// A key's built-in band (randomize.json keys[].band) and its legal cap for a bound, for the nine boundable keys (SPEC 15.1, D-057).
+// `repeats` caps at 1: 0 means "never stops" and a bound never turns repeats to that (D-058). Steps' cap is the legal 8; what a
+// drawn count can actually reach is limited by maxFit below.
+struct Band { i64 lo, hi, capLo, capHi; };
+Band bandOf(ParamId p) {
+  const int i = static_cast<int>(p);
+  i64 lo = 0, hi = 0;
+  switch (p) {
+    case ParamId::StepTimeUs: lo = D::kBandStepTime[0]; hi = D::kBandStepTime[1]; break;
+    case ParamId::Steps: lo = D::kBandSteps[0]; hi = D::kBandSteps[1]; break;
+    case ParamId::Gate: lo = D::kBandGate[0]; hi = D::kBandGate[1]; break;
+    case ParamId::Swing: lo = D::kBandSwing[0]; hi = D::kBandSwing[1]; break;
+    case ParamId::VelFixed: lo = D::kBandVelFixed[0]; hi = D::kBandVelFixed[1]; break;
+    case ParamId::VelRandom: lo = D::kBandVelRandom[0]; hi = D::kBandVelRandom[1]; break;
+    case ParamId::GateRandom: lo = D::kBandGateRandom[0]; hi = D::kBandGateRandom[1]; break;
+    case ParamId::RandomCurve: lo = D::kBandRandomCurve[0]; hi = D::kBandRandomCurve[1]; break;
+    case ParamId::Repeats: lo = D::kBandRepeats[0]; hi = D::kBandRepeats[1]; break;
+    default: break;
+  }
+  return {lo, hi, p == ParamId::Repeats ? 1 : D::kParamMin[i], D::kParamMax[i]};
+}
+// The size tables' smallest intervals bound how many passes any size can serve: the largest v for which a lit size of `rows` has
+// |v * size| within `span`. Derived from the data so it follows the tables (design randomize-bounds section 4).
+constexpr int fitOf(const std::int32_t (*rows)[2], int n, i64 span) {
+  int best = 0;
+  for (int v = 1; v <= D::kParamMax[static_cast<int>(ParamId::Steps)]; ++v)
+    for (int i = 0; i < n; ++i) {
+      const i64 a = static_cast<i64>(v) * rows[i][0];
+      if (rows[i][1] > 0 && (a < 0 ? -a : a) <= span) { best = v; break; }
+    }
+  return best;
+}
+// A newly drawn `steps` fits a size only up to maxFit; BOTH units' tables count, because the unit in use can be one that is not lit
+// (home's degrees kept while quantize is off, or cur's pinned by a lock). 4 with today's tables (5 semitones, 3 degrees, 24 / 14).
+constexpr int kMaxFit = fitOf(D::kStepSemis, 8, D::kSpanSemitones) < fitOf(D::kStepDegs, 8, D::kSpanDegrees)
+                            ? fitOf(D::kStepSemis, 8, D::kSpanSemitones) : fitOf(D::kStepDegs, 8, D::kSpanDegrees);
+static_assert(kMaxFit >= D::kBandSteps[1], "a size must still fit the band's top count");
+
+struct Eff { i64 lo, hi; bool set; };
+
 struct Ctx {
   const Settings& cur;   // decides liveness and locks; keys not drawn keep it (SPEC 15.3)
   const Settings& home;  // the bell's centre (already clamped into range)
   Settings out;
   u32 seed, click, corner, chaos, amount;
   LockSet locks;
+  const Bounds& bounds;  // horde's optional per-key bounds (SPEC 15.1); read only through eff()
   bool structurePhase = false;
   int empty = 0;
 #ifdef ARP_PLANTS
@@ -88,6 +129,62 @@ struct Ctx {
   bool considered(u32 unitKey) {
     const u32 r = rd(unitKey, kAmount);
     return below(r, amount);
+  }
+  // The effective range of a boundable key: its bound (each end clamped into the cap, then a reversed pair swapped) or, with none
+  // set, the built-in band. `set` is kept apart because an unset bound is NOT a bound equal to the band (repeats' must change, steps).
+  Eff eff(ParamId p) const {
+    const Band b = bandOf(p);
+    const Bound& bd = bounds.at(p);
+#ifdef ARP_PLANTS
+    if (pl.unsetAsRange && !bd.set) return {b.capLo, b.capHi, false};
+    if (pl.boundIgnoredGate && p == ParamId::Gate) return {b.lo, b.hi, false};
+#endif
+    if (!bd.set) return {b.lo, b.hi, false};
+    i64 lo = clampv(bd.lo, b.capLo, b.capHi), hi = clampv(bd.hi, b.capLo, b.capHi);
+#ifdef ARP_PLANTS
+    if (pl.noBoundClamp) { lo = bd.lo; hi = bd.hi; }
+#endif
+    if (lo > hi) {
+      bool swap = true;
+#ifdef ARP_PLANTS
+      if (pl.noBoundSwap) swap = false;
+#endif
+      if (swap) { const i64 t = lo; lo = hi; hi = t; }
+    }
+#ifdef ARP_PLANTS
+    if (pl.boundTopShort) --hi;
+#endif
+    return {lo, hi, true};
+  }
+  // Home is the bell's centre and stays allowed outside a bound (D-057): this only exists so a plant can break that.
+  i64 homeIn(ParamId p, i64 v) const {
+#ifdef ARP_PLANTS
+    if (pl.centreIntoBound && bounds.at(p).set) { const Eff e = eff(p); return clampv(v, e.lo, e.hi); }
+#else
+    (void)p;
+#endif
+    return v;
+  }
+  i64 maxFit() const {
+#ifdef ARP_PLANTS
+    if (pl.maxFitEight) return D::kParamMax[static_cast<int>(ParamId::Steps)];
+#endif
+    return kMaxFit;
+  }
+  // The highest count a NEW draw may land on with step_size unlocked: the bound's top, limited to what a size can serve. With no
+  // bound it is the band's top.
+  i64 stepsDrawTop() const {
+    const Eff e = eff(ParamId::Steps);
+    return e.set && e.hi > maxFit() ? maxFit() : e.hi;
+  }
+  // E: a count above it is the player's own shape (keeps its source's unit and size); the highest count a bound could have drawn
+  // fresh, never below the band's top (so with no bound it is 3, as before). A drawn count is therefore never frozen (D-058).
+  i64 ownShapeAbove() const {
+#ifdef ARP_PLANTS
+    if (pl.eHeldAtThree) return D::kBandSteps[1];
+#endif
+    const i64 top = stepsDrawTop();
+    return top > D::kBandSteps[1] ? top : D::kBandSteps[1];
   }
   u32 sigma() const {
 #ifdef ARP_PLANTS
@@ -175,9 +272,11 @@ struct Cands {
   }
 };
 
-// A bell over every integer lo..hi (the ladder), band [bandLo, bandHi] widened to include home.
-i64 bellRange(Ctx& c, ParamId p, i64 lo, i64 hi, i64 bandLo, i64 bandHi, i64 homeV) {
-  const i64 h = clampv(homeV, lo, hi);
+// A bell over every integer lo..hi (the ladder), the key's effective range (its bound, else its band) widened to include home.
+i64 bellRange(Ctx& c, ParamId p, i64 lo, i64 hi, i64 homeV) {
+  const Eff e = c.eff(p);
+  const i64 bandLo = e.lo, bandHi = e.hi;
+  const i64 h = clampv(c.homeIn(p, homeV), lo, hi);
   Cands cs;
   for (i64 v = bandLo; v <= bandHi; ++v) cs.add(static_cast<int>(v - lo));
 #ifdef ARP_PLANTS
@@ -273,7 +372,14 @@ void rateKey(Ctx& c, bool arp) {
   const Family f = familyOf(c.home.rate);
   const int h = posIn(f, c.home.rate);
   Cands cs;
-  for (int i = f.lo; i <= f.hi; ++i) cs.add(i);
+  int bandLo = f.lo, bandHi = f.hi;
+#ifdef ARP_PLANTS
+  if (c.pl.rateReadsBound && c.bounds.at(ParamId::Rate).set) {   // RZ22: rate takes no bound; this is the fault the plant models
+    bandLo = static_cast<int>(clampv(c.bounds.at(ParamId::Rate).lo, 0, f.n - 1));
+    bandHi = static_cast<int>(clampv(c.bounds.at(ParamId::Rate).hi, 0, f.n - 1));
+  }
+#endif
+  for (int i = bandLo; i <= bandHi; ++i) cs.add(i);
   cs.add(h);
   const int i = bell(c, id(ParamId::Rate), cs.v, cs.n, h, f.n, false);
   c.out.rate = static_cast<Rate>(f.m[i]);
@@ -282,12 +388,21 @@ void restartKey(Ctx& c, bool arp) {
   if (!arp || c.cur.rateMode != RateMode::Sync || c.locked(ParamId::Restart) || !c.considered(id(ParamId::Restart))) return;
   c.out.restart = static_cast<Restart>(unordered(c, id(ParamId::Restart), D::kTasteRestart, 3, static_cast<int>(c.home.restart)));
 }
-// Repeats' admitted set (SPEC 15, row 20): cur; every count above it up to 8; home if home is 0 (forever) or above cur.
+// Repeats' admitted set (SPEC 15.7): cur; every count above it, from the bound's low end (floor 1) to its top (the band's 1..8 with no
+// bound); home if home is 0 (forever) or above cur. `withCur` is the draw; without it, the must-change moves. With a bound set, a
+// must-change move never goes to home: home is 0 (outside every bound) or above cur and possibly past the bound's top, and must
+// change stays inside the bound (D-058). With none set it is today's, home included.
 void repeatsAdmitted(const Ctx& c, Cands& cs, bool withCur) {
-  const int cr = static_cast<int>(c.cur.repeats), hr = static_cast<int>(c.home.repeats);
+  const int cr = static_cast<int>(c.cur.repeats), hr = static_cast<int>(c.homeIn(ParamId::Repeats, c.home.repeats));
+  const Eff e = c.eff(ParamId::Repeats);
   if (withCur) cs.add(cr);
-  for (int v = cr + 1; v <= D::kBandRepeats[1]; ++v) cs.add(v);
-  if (hr == 0 || hr > cr) cs.add(hr);
+  for (int v = (cr + 1 > e.lo ? cr + 1 : static_cast<int>(e.lo)); v <= e.hi; ++v) cs.add(v);
+  bool homeToo = hr == 0 || hr > cr;
+  if (!withCur && e.set) homeToo = false;
+#ifdef ARP_PLANTS
+  if (c.pl.homeIsMustChange) homeToo = hr == 0 || hr > cr;
+#endif
+  if (homeToo) cs.add(hr);
 #ifdef ARP_PLANTS
   if (c.pl.repeatsDown)
     for (int v = D::kBandRepeats[0]; v < cr; ++v) cs.add(v);
@@ -297,7 +412,7 @@ void repeatsKey(Ctx& c, bool arp) {
   if (!arp || c.cur.repeats == 0 || c.locked(ParamId::Repeats) || !c.considered(id(ParamId::Repeats))) return;
   Cands cs;
   repeatsAdmitted(c, cs, true);
-  const int hr = static_cast<int>(c.home.repeats);
+  const int hr = static_cast<int>(c.homeIn(ParamId::Repeats, c.home.repeats));
   const int centre = cs.has(hr) ? hr : static_cast<int>(c.cur.repeats);
   c.out.repeats = bell(c, id(ParamId::Repeats), cs.v, cs.n, centre, 17, false);
 }
@@ -333,21 +448,43 @@ void scaleGroup(Ctx& c, bool arp) {
   c.out.scaleRoot = D::kFifths[pos];
 }
 
-// Steps' admitted set (SPEC 15.6): 0..3 and home; with step_size locked, only values inside the span bound (in cur's unit,
-// which the lock pins), plus cur.steps (the player's own shape).
+// Steps' admitted set (SPEC 15.6): the draw's counts and home. The counts run over the bound (the band 0..3 with none). With
+// step_size unlocked a count is admitted up to min(bound top, maxFit): a size must still fit it. With step_size locked, only counts
+// whose span with cur.step_size (in cur's unit, which the lock pins) is within the bound, so a small locked size reaches the
+// bound's top; cur.steps is admitted too (the player's own shape). Home is admitted by the same span test, so home's own 5..8 stay.
 void stepsAdmitted(const Ctx& c, Cands& cs) {
   const bool sizeLocked = c.locked(ParamId::StepSize);
-  const int hs = static_cast<int>(c.home.steps), cs0 = static_cast<int>(c.cur.steps);
+  const int hs = static_cast<int>(c.homeIn(ParamId::Steps, c.home.steps)), cs0 = static_cast<int>(c.cur.steps);
+  const Eff e = c.eff(ParamId::Steps);
   auto ok = [&](int v) { return !sizeLocked || iabs(static_cast<i64>(v) * c.cur.stepSize) <= spanBound(c.cur.stepUnit) || v == cs0; };
-  for (int v = D::kBandSteps[0]; v <= D::kBandSteps[1]; ++v) if (ok(v)) cs.add(v);
+  const i64 top = sizeLocked ? e.hi : c.stepsDrawTop();
+  for (i64 v = e.lo; v <= top; ++v) if (ok(static_cast<int>(v))) cs.add(static_cast<int>(v));
   if (ok(hs)) cs.add(hs);
   if (sizeLocked) cs.add(cs0);
+}
+// Must change's `steps` moves (SPEC 15.8): the admitted counts inside the bound that are not the player's own shape (above E). With
+// step_size locked nothing is an own shape (the lock pins size and unit), so the span rule alone caps it. Home outside the bound,
+// and cur's own value above E, are never moves.
+void stepsMoves(const Ctx& c, Cands& cs) {
+  Cands all;
+  stepsAdmitted(c, all);
+  const Eff e = c.eff(ParamId::Steps);
+  const bool sizeLocked = c.locked(ParamId::StepSize);
+  const i64 own = c.ownShapeAbove();
+  for (int k = 0; k < all.n; ++k) {
+    bool inBound = all.v[k] >= e.lo && all.v[k] <= e.hi, notOwn = sizeLocked || all.v[k] <= own;
+#ifdef ARP_PLANTS
+    if (c.pl.stepsMoveNoRange) inBound = true;
+    if (c.pl.stepsMoveNoOwn) notOwn = true;
+#endif
+    if (inBound && notOwn) cs.add(all.v[k]);
+  }
 }
 // The size table's weights for `steps` passes in `unit`: zero for an interval past the span bound (a steps above 3 brings its own
 // shape and is not filtered), and for `exclude` when it is given.
 void sizeWeights(const Ctx& c, StepUnit unit, i64 steps, const i64* exclude, u32* w) {
   const Table t = stepTable(unit);
-  bool filter = steps <= D::kBandSteps[1];
+  bool filter = steps <= c.ownShapeAbove();
 #ifdef ARP_PLANTS
   if (c.pl.noOwnShapeRule) filter = true;
   if (c.pl.noSpanFilter) filter = false;
@@ -360,6 +497,19 @@ void sizeWeights(const Ctx& c, StepUnit unit, i64 steps, const i64* exclude, u32
     if (filter && iabs(steps * v) > spanBound(unit)) w[i] = 0;
     if (exclude && v == *exclude) w[i] = 0;
   }
+}
+// The highest `steps` a must-change move may force a size for (:732) / move the size or unit of (:743): E. The plants hold each at the literal 3.
+i64 forcedLimit(const Ctx& c) {
+#ifdef ARP_PLANTS
+  if (c.pl.forcedSizeAtThree) return D::kBandSteps[1];
+#endif
+  return c.ownShapeAbove();
+}
+i64 sizeMoveLimit(const Ctx& c) {
+#ifdef ARP_PLANTS
+  if (c.pl.sizeMoveAtThree) return D::kBandSteps[1];
+#endif
+  return c.ownShapeAbove();
 }
 bool forcedAllowed(const Ctx& c) {
 #ifdef ARP_PLANTS
@@ -377,19 +527,20 @@ void transpositionGroup(Ctx& c, bool arp) {
   if (!sL) {
     Cands cs;
     stepsAdmitted(c, cs);
-    const int hs = static_cast<int>(c.home.steps);
+    const int hs = static_cast<int>(c.homeIn(ParamId::Steps, c.home.steps));
     const int centre = cs.has(hs) ? hs : static_cast<int>(c.cur.steps);
     steps = bell(c, id(ParamId::Steps), cs.v, cs.n, centre, 9, false);
   }
   c.out.steps = static_cast<std::int32_t>(steps);
   if (steps <= 0) return;   // no passes: the unit and size keep cur (a flip would only wait, unheard, in the new unit)
-  bool ownShape = steps > D::kBandSteps[1];
+  bool ownShape = steps > c.ownShapeAbove();
 #ifdef ARP_PLANTS
   if (c.pl.noOwnShapeRule || c.pl.ownShapeRedraw) ownShape = false;   // fall through to a draw (filtered: empties the table; unfiltered: an unbounded span)
 #endif
   if (ownShape) {
-    // A steps above 3 can only be home's or cur's own value, kept beyond the band: it brings its own shape. Nothing new is drawn for
-    // its unit or size (a new interval with 4..8 passes has no safe span); they come from the same source as the steps, locks aside.
+    // A steps above E (3 with no bound; see Ctx::ownShapeAbove) can only be home's or cur's own value, kept beyond what a bound could
+    // draw: it brings its own shape. Nothing new is drawn for its unit or size (a new interval with that many passes has no safe
+    // span); they come from the same source as the steps, locks aside.
     const bool fromHome = steps == c.home.steps;
     if (!uL && !zL) c.out.stepUnit = fromHome ? c.home.stepUnit : c.cur.stepUnit;
     if (!zL) c.out.stepSize = (fromHome && c.out.stepUnit == c.home.stepUnit) ? c.home.stepSize : c.cur.stepSize;
@@ -406,7 +557,7 @@ void transpositionGroup(Ctx& c, bool arp) {
   sizeWeights(c, unit, steps, nullptr, w);
   const Table t = stepTable(unit);
   const bool flipped = unit != c.home.stepUnit;
-  const bool homeOk = !flipped && (steps > D::kBandSteps[1] || iabs(steps * c.home.stepSize) <= spanBound(unit));
+  const bool homeOk = !flipped && (steps > c.ownShapeAbove() || iabs(steps * c.home.stepSize) <= spanBound(unit));
   std::int32_t size = c.home.stepSize;
   if (forcedAllowed(c) && (flipped || !homeOk)) {
     const int i = pickTaste(c, id(ParamId::StepSize), kPick, w, t.n);
@@ -504,7 +655,7 @@ void structure(Ctx& c) {
     c.out.latch = static_cast<Latch>(unordered(c, kIdLatch, t3, 3, static_cast<int>(c.home.latch)));
   }
   if (c.pl.wrongClass && arp && !c.locked(ParamId::Swing) && c.considered(id(ParamId::Swing)))
-    c.out.swing = static_cast<std::int32_t>(bellRange(c, ParamId::Swing, 500, 750, D::kBandSwing[0], D::kBandSwing[1], c.home.swing));
+    c.out.swing = static_cast<std::int32_t>(bellRange(c, ParamId::Swing, 500, 750, c.home.swing));
 #endif
   scaleGroup(c, arp);
   transpositionGroup(c, arp);
@@ -530,33 +681,34 @@ void values(Ctx& c) {
   if (c.pl.livenessFromOut) ref = &c.out;
 #endif
   if (arp && !c.locked(ParamId::Gate) && c.considered(id(ParamId::Gate)))
-    c.out.gate = static_cast<std::int32_t>(bellRange(c, ParamId::Gate, 1, 200, D::kBandGate[0], D::kBandGate[1], c.home.gate));
+    c.out.gate = static_cast<std::int32_t>(bellRange(c, ParamId::Gate, 1, 200, c.home.gate));
   bool swingHere = true;
 #ifdef ARP_PLANTS
   if (c.pl.wrongClass) swingHere = false;
 #endif
   if (swingHere && arp && !c.locked(ParamId::Swing) && c.considered(id(ParamId::Swing)))
-    c.out.swing = static_cast<std::int32_t>(bellRange(c, ParamId::Swing, 500, 750, D::kBandSwing[0], D::kBandSwing[1], c.home.swing));
+    c.out.swing = static_cast<std::int32_t>(bellRange(c, ParamId::Swing, 500, 750, c.home.swing));
   bool timeLive = c.cur.rateMode == RateMode::Time;
 #ifdef ARP_PLANTS
   if (c.pl.stepTimeInSync) timeLive = true;
 #endif
   if (arp && timeLive && !c.locked(ParamId::StepTimeUs) && c.considered(id(ParamId::StepTimeUs))) {
     const int n = static_cast<int>(sizeof D::kStepTimeLadder / sizeof D::kStepTimeLadder[0]);
-    const i64 hv = clampv(c.home.stepTimeUs, 10000, 2000000);
+    const i64 hv = clampv(c.homeIn(ParamId::StepTimeUs, c.home.stepTimeUs), 10000, 2000000);
     const int h = static_cast<int>(nearestRung(hv));
+    const Eff e = c.eff(ParamId::StepTimeUs);   // a bound holding no rung leaves only home: it acts as a lock (design section 2)
     Cands cs;
-    for (int i = 0; i < n; ++i) if (D::kStepTimeLadder[i] >= D::kBandStepTime[0] && D::kStepTimeLadder[i] <= D::kBandStepTime[1]) cs.add(i);
+    for (int i = 0; i < n; ++i) if (D::kStepTimeLadder[i] >= e.lo && D::kStepTimeLadder[i] <= e.hi) cs.add(i);
     cs.add(h);
     const int i = bell(c, id(ParamId::StepTimeUs), cs.v, cs.n, h, n, false);
     c.out.stepTimeUs = i == h ? static_cast<std::int32_t>(hv) : D::kStepTimeLadder[i];
   }
   if (arp && ref->velMode == VelMode::Fixed && !c.locked(ParamId::VelFixed) && c.considered(id(ParamId::VelFixed)))
-    c.out.velFixed = static_cast<std::int32_t>(bellRange(c, ParamId::VelFixed, 1, 127, D::kBandVelFixed[0], D::kBandVelFixed[1], c.home.velFixed));
+    c.out.velFixed = static_cast<std::int32_t>(bellRange(c, ParamId::VelFixed, 1, 127, c.home.velFixed));
   if (arp && !c.locked(ParamId::VelRandom) && c.considered(id(ParamId::VelRandom)))
-    c.out.velRandom = static_cast<std::int32_t>(bellRange(c, ParamId::VelRandom, 0, 100, D::kBandVelRandom[0], D::kBandVelRandom[1], c.home.velRandom));
+    c.out.velRandom = static_cast<std::int32_t>(bellRange(c, ParamId::VelRandom, 0, 100, c.home.velRandom));
   if (arp && !c.locked(ParamId::GateRandom) && c.considered(id(ParamId::GateRandom)))
-    c.out.gateRandom = static_cast<std::int32_t>(bellRange(c, ParamId::GateRandom, 0, 100, D::kBandGateRandom[0], D::kBandGateRandom[1], c.home.gateRandom));
+    c.out.gateRandom = static_cast<std::int32_t>(bellRange(c, ParamId::GateRandom, 0, 100, c.home.gateRandom));
   bool curveLive = ref->velRandom > 0 || ref->gateRandom > 0;
   bool seedLive = seedRead(*ref);
 #ifdef ARP_PLANTS
@@ -564,7 +716,7 @@ void values(Ctx& c) {
   if (c.pl.seedAlwaysRead) seedLive = true;
 #endif
   if (arp && curveLive && !c.locked(ParamId::RandomCurve) && c.considered(id(ParamId::RandomCurve)))
-    c.out.randomCurve = static_cast<std::int32_t>(bellRange(c, ParamId::RandomCurve, 0, 100, D::kBandRandomCurve[0], D::kBandRandomCurve[1], c.home.randomCurve));
+    c.out.randomCurve = static_cast<std::int32_t>(bellRange(c, ParamId::RandomCurve, 0, 100, c.home.randomCurve));
   if (arp && seedLive && !c.locked(ParamId::Seed) && c.considered(id(ParamId::Seed))) {
     if (c.chaos == 0) c.out.seed = c.home.seed;
     else {
@@ -721,15 +873,13 @@ bool moveUnit(Ctx& c, int u, bool arp, bool apply) {
       if (!arp) return false;
       const bool sL = c.locked(ParamId::Steps), uL = c.locked(ParamId::StepUnit), zL = c.locked(ParamId::StepSize);
       if (!sL) {
-        Cands all, cs;   // a must-change move stays in the band 0..3: it never moves into a shape beyond it
-        stepsAdmitted(c, all);
-        for (int k = 0; k < all.n; ++k)
-          if (all.v[k] <= D::kBandSteps[1]) cs.add(all.v[k]);
+        Cands cs;   // a must-change move stays inside the bound and never moves into a player's-own-shape count (above E)
+        stepsMoves(c, cs);
         const int i = orderedMove(c, unitKey(u), cs, static_cast<int>(cur.steps), 9, apply);
         if (i >= 0) {
           if (apply) {
             out.steps = i;
-            if (!zL && i > 0 && i <= D::kBandSteps[1] && iabs(static_cast<i64>(i) * cur.stepSize) > spanBound(cur.stepUnit)) {
+            if (!zL && i > 0 && i <= forcedLimit(c) && iabs(static_cast<i64>(i) * cur.stepSize) > spanBound(cur.stepUnit)) {
               u32 w[8];
               sizeWeights(c, cur.stepUnit, i, nullptr, w);
               const int k = pickTaste(c, id(ParamId::StepSize), kMust, w, 8);
@@ -740,7 +890,7 @@ bool moveUnit(Ctx& c, int u, bool arp, bool apply) {
         }
       }
       if (firstMoveOnly(c)) return false;
-      if (zL || cur.steps <= 0 || cur.steps > D::kBandSteps[1]) return false;   // a steps above 3 is the player's own shape: its size and unit stay
+      if (zL || cur.steps <= 0 || cur.steps > sizeMoveLimit(c)) return false;   // a steps above E is the player's own shape: its size and unit stay
       {
         u32 w[8];
         const i64 ex = cur.stepSize;
@@ -965,7 +1115,7 @@ Result randomize(const Settings& cur, const Settings& homeIn, const Request& rq)
 #endif
   Settings mid = cur;
   if (rq.verb != Verb::Values) {
-    Ctx c{cur, home, cur, rq.seed, rq.click, rq.corner, chaos, amount, rq.locks};
+    Ctx c{cur, home, cur, rq.seed, rq.click, rq.corner, chaos, amount, rq.locks, rq.bounds};
 #ifdef ARP_PLANTS
     c.pl = rq.plants;
 #endif
@@ -981,7 +1131,7 @@ Result randomize(const Settings& cur, const Settings& homeIn, const Request& rq)
   }
   Settings fin = mid;
   if (rq.verb != Verb::Structure) {
-    Ctx c{mid, home, mid, rq.seed, rq.click, rq.corner, chaos, amount, rq.locks};   // Both: Values reads liveness from Structure's result
+    Ctx c{mid, home, mid, rq.seed, rq.click, rq.corner, chaos, amount, rq.locks, rq.bounds};   // Both: Values reads liveness from Structure's result
 #ifdef ARP_PLANTS
     c.pl = rq.plants;
 #endif

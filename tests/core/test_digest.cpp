@@ -213,7 +213,7 @@ void runDigestTests() {
     const Run again = runOnce(s, 7);
     d.enabled = was;
     plant(clean.digestStream != planted.digestStream, "one field of some events re-tagged (plant untaggedOn) changes the run's stream digest (" + hex16(clean.digestStream) + " -> " + hex16(planted.digestStream) + ")");
-    check(clean.digestStream == again.digestStream && clean.digestCounters != 0, "known answer: the same session at block 64 and block 7 hashes identically (the stream digest is block-partition independent)");
+    check(clean.digestStream == again.digestStream && clean.digestCounters != 0, "known answer: this one session at block 64 and block 7 hashes identically (the stream digest interleaves events and step records per block, so it is NOT partition independent in general)");
   }
 
   recordDigestCorpus();   // the seeded random sessions (kind F), after everything the suite itself recorded
