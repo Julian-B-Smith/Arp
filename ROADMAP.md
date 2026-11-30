@@ -360,6 +360,18 @@ Scoped at the post-1.0 gate with the human: where the step sequencer begins
   5. the method of D-041 and L0004: the alternated A/B's ratio, plus absolute figures from an idle machine, on both int128 paths;
   6. **the verdict:** absolute x4 at or under 2 %, reported with the peak, and the memory above 95 KiB, to the human and horde;
   7. one N1/G1 session with staggered per-group flips, so the rule SPEC §9 now states is exercised.
+- **The user pattern's text in the core (D-065, 2026-11-29; 1.0).** horde stores a player's own pattern as `arp-user-pattern/1` text
+  inside Arp's module preset and never parses it; the core had no reader or writer. **Acceptance:**
+  1. a reader (text -> `UserPattern`, or a refusal with its reason) and a writer (`UserPattern` -> text) in the core, public, off the
+     audio thread, standard library only, following SPEC §4.6's format rules exactly (unknown fields ignored, any other `format`
+     refused, padded or truncated to `length` clamped 1-16, every field validated by `setUserPattern`'s rules, the `pick` encoding);
+  2. the writer's canonical form equals the lab's export for the same pattern, so a file saved by either loads in both;
+  3. known answers: every file in `lab/patterns/` read identically by the C++ reader and the lab's; write, read, write byte-identical;
+     malformed text (truncated or invalid JSON, over the size or depth caps, invalid UTF-8) refused with a reason, and well-formed
+     hostile text (wrong types, huge numbers, long strings) read by SPEC §4.6's default-or-clamp rule, never a crash; each rule with a
+     must-fail plant (wording amended by D-067);
+  4. the new files in the copy-in list and its hashes; flag-off digests and goldens unchanged.
+
 - **horde's seq 14 (D-051, 2026-11-02), the work it opens, in this order:**
   1. **The blend's design** (above) settled, so we know whether a new setting would force the presets to be redone.
      Done: horde keeps `discrete`, so the presets wait on nothing but this order (D-055).

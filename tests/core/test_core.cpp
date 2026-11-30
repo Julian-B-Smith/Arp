@@ -38,6 +38,9 @@
 #include "arp/randomize.h"
 #include "test_randomize.h"
 #endif
+#ifndef ARP_NO_USER_TEXT   // ... and older than D-065 (no user-pattern text)
+#include "test_user_pattern_text.h"
+#endif
 #include "test_digest.h"
 #include "test_input.h"
 #include "test_evict.h"
@@ -1491,6 +1494,9 @@ int main(int argc, char** argv) {
 #endif
 #ifndef ARP_NO_RANDOMIZE
   runRandomizeTests();   // SPEC 15 (D-044, D-048): Arp's own randomize, RZ1..RZ16; a pure function, so no session of it enters any stream digest
+#endif
+#ifndef ARP_NO_USER_TEXT
+  runUserPatternTextTests();   // D-065: the user pattern's text; a pure function outside process(), so no session of it enters any stream digest
 #endif
 #ifndef ARP_NO_RANDOM
   runRandomTests();   // D-036: its sessions are kept out of the committed stream digest (they did not exist when it was cut); it has a digest of its own

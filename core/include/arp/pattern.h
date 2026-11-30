@@ -3,6 +3,7 @@
 
 #include <cstdint>
 
+#include "arp/arith.h"
 #include "arp/types.h"
 
 namespace arp {
@@ -45,6 +46,34 @@ struct UserPattern {
   StepUnit stepUnit = StepUnit::Semitones;
   PatternStep steps[kMaxUserSteps];   // default: plain steps
 };
+
+// Any pick value outside 0..11 is read as `order` (SPEC 4.6).
+inline std::int32_t normPick(std::int32_t v) { return v >= kPickOrder && v <= kPickChord ? v : kPickOrder; }
+
+// SPEC 4.6: numeric fields clamp to their ranges, an invalid pick or unit becomes its default. THE one validation of a user
+// pattern: Core::setUserPattern applies it, and the text reader and writer (user_pattern_text.h) apply the same function, so a
+// pattern read from text and one handed in as a struct can never be judged by two rules. Steps past `length` stay default, so
+// equal patterns compare equal.
+inline UserPattern validatedUserPattern(const UserPattern& in) {
+  UserPattern v;
+  v.length = static_cast<std::int32_t>(clampi(in.length, 1, kMaxUserSteps));
+  v.stepSize = static_cast<std::int32_t>(clampi(in.stepSize, -48, 48));
+  v.stepUnit = static_cast<std::uint8_t>(in.stepUnit) <= 1 ? in.stepUnit : StepUnit::Semitones;
+  for (int i = 0; i < v.length; ++i) {
+    const PatternStep& a = in.steps[i];
+    PatternStep& d = v.steps[i];
+    d.on = a.on;
+    d.tie = a.tie;
+    d.vel = static_cast<std::int32_t>(clampi(a.vel, 0, 200));
+    d.gate = static_cast<std::int32_t>(clampi(a.gate, 1, 200));
+    d.step = static_cast<std::int32_t>(clampi(a.step, -8, 8));
+    d.prob = static_cast<std::int32_t>(clampi(a.prob, 0, 100));
+    d.ratchet = static_cast<std::int32_t>(clampi(a.ratchet, 1, 4));
+    d.trig = static_cast<std::int32_t>(clampi(a.trig, 0, 8));
+    d.pick = normPick(a.pick);
+  }
+  return v;
+}
 
 // The bank is indexed by the `pattern` setting's enum value (evalStep reads kBank[(size_t)pattern]), so the generated id order
 // MUST be the enum's name order, and the enum must have exactly one more value (`user`) after the bank. A pure function over the
