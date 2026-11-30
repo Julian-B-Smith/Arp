@@ -19,11 +19,11 @@ Keep the relative layout: `core/include` is the include root (`#include "arp/cor
 | `core/include/arp/draw.h` | ed9060b7d13a854f3ed09d0011a0483136df387982d16efafbe65cd2e90c8985 |
 | `core/include/arp/int128.h` | bb2c26a4cea9e04015c18957bf81a0d76b10f332ba72c86416fa41065112b433 |
 | `core/include/arp/pattern.h` | 1ad8f47861d91587aa6df2b6180d85cfc7d611fc8001769d42547cf1714e3899 |
-| `core/include/arp/randomize.h` | 350c63273c532f2e29dfc0c9861b098ca5e1401bd68764cd34015e54eeb4c120 |
+| `core/include/arp/randomize.h` | af802c0bbc97cb37f680992e6ba4d05d3ed127dd0146dbf770505a4a0943b94e |
 | `core/include/arp/randomize_data.h` | 295eff4629c5c8ae4b62a7bd7233b1af2170c02cb84168fe60c43bb966eb1e35 |
 | `core/include/arp/types.h` | 1c3a52a430976e6eb288bacff699a88b0f688e31031be08b23056dda8c93da4b |
 | `core/src/core.cpp` | 0963e510bf42fa3b4f551078e1372ad9b130acacd85eab7c8d5becdcac4d9368 |
-| `core/src/randomize.cpp` | 8e4f195774498d1ce2fa605e5be49bfd40199e2e49375f5a85d0bca2ffaa82c5 |
+| `core/src/randomize.cpp` | 2a5d68661032b210e0cb5a721094d2980e392cdc1c911565a7892a01de5c1025 |
 
 - **Pinned at commit:** the commit that contains this file. horde records `git log -1 --format=%h -- core/ docs/horde-copy-in.md`
   in its copy-in PR; the sha256 column above is the authority (it is what `tools/core_test.sh` checks), the commit is the label.

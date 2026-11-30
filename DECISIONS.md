@@ -1520,6 +1520,43 @@ two figures, not measured. Measured, with its record: 2,887 B for one busy patte
 out. D-055's "the go or no-go is the human's" comes from horde's ROADMAP, B610.
 
 
+## D-057 — Optional per-key randomize bounds: what a bound means (RATIFIED by poll, 2026-11-05)
+
+horde asked for optional per-key bounds, clamped to the legal range (seq 14, Q2). Each answer as recommended:
+- **Which keys:** the nine ranged numbers, the keys with a band: `step_time_us`, `steps`, `gate`, `swing`,
+  `vel_fixed`, `vel_random`, `gate_random`, `random_curve`, `repeats`. Step sizes, chord shifts, the root and
+  the rate take none.
+- **A bound replaces the built-in band,** clamped to the legal range, so a profile may widen as well as narrow.
+- **Home stays allowed** when it lies outside the bound: chaos 0 and the keep test return it, so §15.9 holds.
+  A bound limits where a new draw lands.
+- **The bell's width is unchanged;** the bound only removes candidates.
+- **`steps` above 3:** a bound may reach the legal 8. A newly drawn 4–8 gets a size fitted to the span bound,
+  like 1–3; home's or the current value above 3 keeps its own shape, as today.
+
+**The lead's defaults, stated, not polled:** a reversed bound is swapped; `repeats`' bound has a floor of 1,
+since 0 means "never stops". The design: `docs/design/randomize-bounds.md`. SPEC §15 is amended only after a
+critic, by the human's gate.
+
+## D-058 — Randomize bounds: the critic's four questions (RATIFIED by poll, 2026-11-05)
+
+A critic of the design's first revision found D-057's answer on `steps` cannot be carried out: the smallest
+step sizes are 5 semitones and 3 degrees, so 5 or more passes always break the two-octave span bound, and the
+size pick would find nothing. Each answer as recommended:
+- **`steps` stops where a size fits:** a newly drawn count reaches at most the largest count some size still
+  fits (4 with today's tables, derived from the data); with a small locked size, as far as the span allows
+  (8 with +3). This amends D-057's "may reach 8". The tables are unchanged, so every existing result stands.
+- **A drawn count never freezes:** a count is the player's own shape only above the highest count a bound
+  could have drawn fresh; with no bound that is "above 3", as today.
+- **Must change stays inside the bound;** home outside it returns only through chaos 0 and the keep test.
+- **A bound never turns repeats to "never stop"** (0); that value returns only as home's.
+
+## D-059 — Randomize bounds: the three protected changes approved (RATIFIED by poll, 2026-11-05)
+
+The design passed a critic's re-review (ACCEPT WITH FIXES, fixes applied, revision 2). The human approved all
+three protected changes it needs: SPEC §15 amended and re-pinned; `Request` gains `bounds`, a public interface
+that horde's copy-in and the lab's `arpRandomize` take too; the lab smoke's randomize cases extended to bounds
+(`/2`). Each adds checks and weakens none. Built after the blend's CPU measurement, so the machine stays quiet.
+
 ## D-060 — The blend follows 1.0, its switch off; the CPU verdict on the estimate; horde's 4,096 B answered (RATIFIED by poll, 2026-11-29)
 
 Asked with 12 days to the 2026-12-11 cutoff, after the idle machine for D-041's absolute figure never came (75 minutes

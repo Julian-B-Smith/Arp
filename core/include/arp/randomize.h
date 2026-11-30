@@ -35,6 +35,20 @@ struct LockSet {
   constexpr bool test(ParamId p) const { return (bits >> static_cast<int>(p)) & 1u; }
 };
 
+// Optional per-key bounds (SPEC 15.1, D-057..D-059; design docs/design/randomize-bounds.md). A set bound replaces the key's built-in
+// band for one click; only the nine keys with a band read one (step_time_us, steps, gate, swing, vel_fixed, vel_random, gate_random,
+// random_curve, repeats), a bound on any other key is ignored. Each end is in the key's own units (as getParam reads them) and is
+// clamped into the legal range, then a reversed pair is swapped. Default: every key unset, and an unset bound is NOT "bound = band".
+struct Bound {
+  bool set = false;
+  std::int64_t lo = 0, hi = 0;
+};
+struct Bounds {
+  Bound v[kParamCount] = {};
+  constexpr void set(ParamId p, std::int64_t lo, std::int64_t hi) { v[static_cast<int>(p)] = Bound{true, lo, hi}; }
+  constexpr const Bound& at(ParamId p) const { return v[static_cast<int>(p)]; }
+};
+
 #ifdef ARP_PLANTS
 // TEST-ONLY fault switches (SPEC 11 "planted control"), one per RZ detector; compiled in only by the test targets, as core.h's Plants.
 struct Plants {
@@ -66,6 +80,21 @@ struct Plants {
   bool lightTriggerPulse = false;    // RZ12: trigger_pulse is lit (taste 1)
   bool allocScratch = false;         // RZ13: randomize allocates
   bool keepUnlitChordHome = false;   // RZ16: with the arp off, chord_enabled's keep test returns home's off
+  // Randomize bounds (RZ17..RZ26, design docs/design/randomize-bounds.md section 6)
+  bool unsetAsRange = false;         // RZ17: an unset bound is read as the legal range
+  bool boundTopShort = false;        // RZ18: a bound's top is read one short
+  bool boundIgnoredGate = false;     // RZ19: gate ignores its bound
+  bool noBoundClamp = false;         // RZ20: a bound is not clamped into the legal range
+  bool noBoundSwap = false;          // RZ20: a reversed bound is not swapped
+  bool centreIntoBound = false;      // RZ21: the home centre is clamped into the bound (home no longer allowed outside it)
+  bool rateReadsBound = false;       // RZ22: rate reads a bound (it takes none)
+  bool maxFitEight = false;          // RZ23: steps' maxFit is taken as 8 (the legal top) instead of derived from the tables
+  bool eHeldAtThree = false;         // RZ24: a count above 3 is always the player's own shape (E stays at 3)
+  bool homeIsMustChange = false;     // RZ25: repeats' must change may move to home outside the bound
+  bool stepsMoveNoRange = false;     // RZ25: must change's steps moves ignore the bound (home or cur's value outside it can be moved to)
+  bool stepsMoveNoOwn = false;       // RZ25: must change's steps moves may go to a player's-own-shape count (above E)
+  bool forcedSizeAtThree = false;    // RZ25: a must-change steps move forces a new size only up to the literal 3, not E
+  bool sizeMoveAtThree = false;      // RZ25: the must-change size and unit moves stop at cur.steps above the literal 3, not E
 };
 #endif
 
@@ -76,6 +105,7 @@ struct Request {
   std::uint32_t amountPm = 1000;                   // 0..1000; larger values are read as 1000
   bool mustChange = true;                          // horde's "ARCH must change" (Structure only)
   LockSet locks{};                                 // horde's effective locks: start from defaultLocks()
+  Bounds bounds{};                                 // horde's per-key bounds (all unset by default): SPEC 15.1
 #ifdef ARP_PLANTS
   Plants plants{};
 #endif

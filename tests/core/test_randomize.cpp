@@ -7,8 +7,10 @@
 // every platform (CI runs this suite on Linux g++; the dev Mac runs it on clang).
 #include "test_randomize.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <string>
@@ -663,6 +665,525 @@ void testRZ16() {
   check(rz16Violations(Plants{}) == 0, "RZ16: over 20,000 cases (every verb, chaos 0 included, home's stage off included), the stage stays on");
 }
 
+// ---------------------------------------------------------------------------------------------------- RZ17..RZ26 bounds
+// Optional per-key bounds (SPEC 15.1, D-057..D-059; design docs/design/randomize-bounds.md section 6). The oracle's bands and caps are
+// LITERAL here (spec/randomize.json, params.json), never read from the code under test.
+struct BKey { P p; std::int64_t bandLo, bandHi, capLo, capHi; };
+const BKey kBKeys[9] = {{P::StepTimeUs, 40000, 1000000, 10000, 2000000}, {P::Steps, 0, 3, 0, 8}, {P::Gate, 25, 100, 1, 200}, {P::Swing, 500, 667, 500, 750},
+                        {P::VelFixed, 64, 120, 1, 127}, {P::VelRandom, 0, 40, 0, 100}, {P::GateRandom, 0, 40, 0, 100}, {P::RandomCurve, 0, 100, 0, 100},
+                        {P::Repeats, 1, 8, 1, 16}};
+// style 0: narrower than the band; 1: wider than the band (inside the cap); 2: anywhere in the cap, possibly reversed; 3: equal to the band.
+Bound makeBound(Gen& r, const BKey& k, int style) {
+  Bound b; b.set = true;
+  if (style == 0) { b.lo = r.in(k.bandLo, k.bandHi); b.hi = r.in(b.lo, k.bandHi); }
+  else if (style == 1) { b.lo = r.in(k.capLo, k.bandLo); b.hi = r.in(k.bandHi, k.capHi); }
+  else if (style == 2) { b.lo = r.in(k.capLo, k.capHi); b.hi = r.in(k.capLo, k.capHi); }
+  else { b.lo = k.bandLo; b.hi = k.bandHi; }
+  return b;
+}
+// `unset` is the RZ26 plant: the generator never sets a bound, which zeroes every coverage counter.
+Bounds randomBounds(Gen& r, bool unset = false) {
+  Bounds bs;
+  for (const BKey& k : kBKeys) {
+    if (unset || !r.chance(45)) continue;
+    bs.v[static_cast<int>(k.p)] = makeBound(r, k, static_cast<int>(r.in(0, 3)));
+  }
+  return bs;
+}
+bool inRange(std::int64_t v, std::int64_t lo, std::int64_t hi) { return v >= lo && v <= hi; }
+
+// RZ17: no bounds, byte-identical (the digest of RZ1). Plant: an unset bound read as the legal range.
+void testRZ17() {
+  std::puts("RZ17: no bounds, byte-identical");
+  Plants a; a.unsetAsRange = true;
+  const std::uint64_t clean = digestOf(Plants{}, 10000);
+  plant(digestOf(a, 10000) != clean, "RZ17 detects an unset bound read as the legal range");
+  std::string pinned;
+  { std::ifstream f(ARP_RANDOMIZE_DIGEST_FILE); std::string line; while (std::getline(f, line)) if (!line.empty() && line[0] != '#') { pinned = line; break; } }
+  check(pinned == hex(clean), "RZ17: with no bounds the 10,000-call digest is still the pinned RZ1 digest (" + hex(clean) + ")");
+}
+
+// RZ18: a bound equal to the band is byte-identical for all nine keys over RZ1's inputs, except repeats' must-change move to a home outside
+// the band (design section 1), which a targeted case pins.
+int rz18Violations(const Plants& pl) {
+  Gen r(20261029);
+  int bad = 0;
+  for (int i = 0; i < 10000; ++i) {
+    Case c = makeCase(r);
+    Request plain = c.rq, banded = c.rq;
+    banded.plants = pl;
+    // The one stated difference (design section 1): with must change due and repeats counting, a home outside the band (0, or above 8) is a
+    // must-change move with no bound and none with the band as a bound; a different unit may then be the one that moves. In exactly those
+    // cases repeats is left unset (the other eight keys still carry their band as bound, and must still match byte for byte); the
+    // repeats move itself is pinned by the targeted case below. Every other case carries all nine bounds.
+    const std::int64_t hr = g(clampedHome(c.home), P::Repeats);
+    const bool exception = c.rq.mustChange && c.cur.repeats != 0 && (hr == 0 || hr > 8);
+    for (const BKey& k : kBKeys)
+      if (!(exception && k.p == P::Repeats)) banded.bounds.set(k.p, k.bandLo, k.bandHi);
+    const Result a = randomize(c.cur, c.home, plain), b = randomize(c.cur, c.home, banded);
+    if (!sameSettings(a.settings, b.settings) || a.changed != b.changed || a.nothingToDraw != b.nothingToDraw) ++bad;
+  }
+  return bad;
+}
+struct Rz18Repeats { int unsetToHome = 0, boundedToHome = 0, boundedMoved = 0, n = 0; };
+Rz18Repeats rz18Repeats() {
+  Rz18Repeats o;
+  Settings s; s.enabled = true; s.repeats = 3;
+  Settings home = s; home.repeats = 0;
+  for (std::uint32_t k = 0; k < 300; ++k) {
+    Request q; q.verb = Verb::Structure; q.seed = k; q.chaosPm = 1 + k % 7; q.amountPm = 0; q.mustChange = true;
+    q.locks.bits = allStructureLocked().bits & ~(std::uint64_t{1} << static_cast<int>(P::Repeats));
+    Request qb = q; qb.bounds.set(P::Repeats, 1, 8);
+    ++o.n;
+    if (randomize(s, home, q).settings.repeats == 0) ++o.unsetToHome;
+    const Result rb = randomize(s, home, qb);
+    if (rb.settings.repeats == 0) ++o.boundedToHome;
+    if (rb.settings.repeats == 4) ++o.boundedMoved;
+  }
+  return o;
+}
+void testRZ18() {
+  std::puts("RZ18: a bound equal to the band");
+  Plants a; a.boundTopShort = true;
+  plant(rz18Violations(a) > 0, "RZ18 detects a bound's top read one short");
+  check(rz18Violations(Plants{}) == 0, "RZ18: over 10,000 of RZ1's inputs a bound equal to the band on all nine keys changes nothing, byte for byte (where repeats' stated must-change exception can reach, repeats is left unset and the other eight keys still carry their band)");
+  const Rz18Repeats t = rz18Repeats();
+  check(t.unsetToHome > 0 && t.boundedToHome == 0 && t.boundedMoved == t.n, "RZ18: the targeted case: repeats' must change with home 0 reaches 0 with no bound (" + std::to_string(t.unsetToHome) + " of " + std::to_string(t.n) + "), never with the bound 1..8, which moves up to 4 every time");
+}
+
+// RZ19: inside. Every key a click changed lands inside its bound, or on home (the bell's centre, any chaos), over bounds narrower than the band.
+int rz19Violations(const Plants& pl, std::string* why = nullptr) {
+  Gen r(19);
+  int bad = 0;
+  for (int i = 0; i < 30000; ++i) {
+    Case c = makeCase(r);
+    if (i % 3 == 0) c.rq.locks = LockSet{};
+    c.cur.enabled = true; c.cur.arpEnabled = true;
+    for (const BKey& k : kBKeys) if (r.chance(60)) c.rq.bounds.v[static_cast<int>(k.p)] = makeBound(r, k, 0);
+    c.rq.plants = pl;
+    const Settings h = clampedHome(c.home);
+    const Result res = randomize(c.cur, c.home, c.rq);
+    for (const BKey& k : kBKeys) {
+      const Bound& b = c.rq.bounds.at(k.p);
+      const std::int64_t v = g(res.settings, k.p);
+      if (!b.set || v == g(c.cur, k.p) || v == g(h, k.p) || inRange(v, b.lo, b.hi)) continue;
+      ++bad;
+      if (why && why->empty()) *why = paramName(k.p);
+      break;
+    }
+  }
+  return bad;
+}
+void testRZ19() {
+  std::puts("RZ19: inside the bound");
+  Plants a; a.boundIgnoredGate = true;
+  plant(rz19Violations(a) > 0, "RZ19 detects a bound ignored for one key (gate)");
+  std::string why;
+  check(rz19Violations(Plants{}, &why) == 0, "RZ19: over 30,000 cases with bounds narrower than the band on every key, each changed key is inside its bound or home" + (why.empty() ? std::string() : " (first: " + why + ")"));
+}
+
+// RZ20: clamp and swap. Out-of-range bounds draw only legal values; a reversed bound equals its swapped twin. The test bounds stay within
+// 256 candidates of the range because Cands::add has no bounds check (core/src/randomize.cpp), so the clamp plant cannot overrun the array.
+int rz20Clamp(const Plants& pl) {
+  Gen r(2020);
+  int bad = 0;
+  for (int i = 0; i < 20000; ++i) {
+    Case c = makeCase(r);
+    c.cur.enabled = true; c.cur.arpEnabled = true;
+    if (i % 2 == 0) c.rq.locks = LockSet{};
+    for (const BKey& k : kBKeys) {
+      if (!r.chance(70)) continue;
+      Bound b; b.set = true;
+      const bool wide = k.p == P::StepTimeUs;   // its candidates are ladder rungs only, never an unchecked range
+      const std::int64_t span = wide ? 300000 : std::min<std::int64_t>(k.capHi - k.capLo, 150);
+      const int kind = static_cast<int>(r.in(0, 3));
+      const std::int64_t out = wide ? r.in(1, 5000) : r.in(1, 20);
+      if (kind == 0) { b.lo = k.capLo - out; b.hi = b.lo + r.in(span / 3, span); }
+      else if (kind == 1) { b.hi = k.capHi + out; b.lo = b.hi - r.in(span / 3, span); }
+      else if (kind == 2) { b.lo = k.capHi + out; b.hi = k.capHi + out + (wide ? 100 : r.in(0, 20)); }   // wholly above: collapses to the cap's top
+      else { b.hi = k.capLo - out; b.lo = b.hi - (wide ? 100 : r.in(0, 20)); }                          // wholly below
+      c.rq.bounds.v[static_cast<int>(k.p)] = b;
+    }
+    c.rq.plants = pl;
+    const Result res = randomize(c.cur, c.home, c.rq);
+    if (!validSettings(res.settings)) { ++bad; continue; }
+    // A bound never draws "never stops" (0) over a counting repeats, unless home itself is 0.
+    if (c.cur.repeats != 0 && c.rq.bounds.at(P::Repeats).set && res.settings.repeats == 0 && g(clampedHome(c.home), P::Repeats) != 0) ++bad;
+  }
+  return bad;
+}
+int rz20Swap(const Plants& pl) {
+  Gen r(2021);
+  int bad = 0;
+  for (int i = 0; i < 20000; ++i) {
+    Case c = makeCase(r);
+    c.cur.enabled = true; c.cur.arpEnabled = true;
+    c.rq.locks = LockSet{};
+    Request twin = c.rq;
+    for (const BKey& k : kBKeys) {
+      if (!r.chance(60)) continue;
+      Bound b = makeBound(r, k, 2);
+      twin.bounds.v[static_cast<int>(k.p)] = Bound{true, std::min(b.lo, b.hi), std::max(b.lo, b.hi)};
+      c.rq.bounds.v[static_cast<int>(k.p)] = Bound{true, std::max(b.lo, b.hi), std::min(b.lo, b.hi)};   // reversed
+    }
+    c.rq.plants = pl;
+    if (!sameSettings(randomize(c.cur, c.home, c.rq).settings, randomize(c.cur, c.home, twin).settings)) ++bad;
+  }
+  return bad;
+}
+void testRZ20() {
+  std::puts("RZ20: clamp and swap");
+  Plants a; a.noBoundClamp = true;
+  Plants b; b.noBoundSwap = true;
+  plant(rz20Clamp(a) > 0, "RZ20 detects a bound that is not clamped into the legal range");
+  plant(rz20Swap(b) > 0, "RZ20 detects a reversed bound that is not swapped");
+  check(rz20Clamp(Plants{}) == 0, "RZ20: over 20,000 cases with bounds past either end of the range or wholly outside it, every result is legal and repeats never turns to forever");
+  check(rz20Swap(Plants{}) == 0, "RZ20: over 20,000 cases a reversed bound gives the same result as its swapped twin");
+}
+
+// RZ21: chaos 0 returns home with any bounds, on every key, home outside the bound.
+int rz21Violations(const Plants& pl, int* tested = nullptr) {
+  Gen r(21);
+  int bad = 0;
+  for (int i = 0; i < 4000; ++i) {
+    Settings cur;
+    cur.enabled = true; cur.arpEnabled = true; cur.rateMode = RateMode::Time; cur.velMode = VelMode::Fixed; cur.velRandom = 10; cur.gateRandom = 10;
+    cur.repeats = 2; cur.steps = static_cast<std::int32_t>(r.in(0, 3));
+    Settings home = randomSettings(r);
+    home.enabled = true; home.arpEnabled = true; home.rateMode = RateMode::Time; home.velMode = VelMode::Fixed; home.velRandom = 10; home.gateRandom = 10;
+    home.repeats = r.chance(50) ? 0 : static_cast<std::int32_t>(r.in(5, 16));
+    Request q; q.verb = Verb::Both; q.seed = static_cast<std::uint32_t>(r.next()); q.click = static_cast<std::uint32_t>(i); q.chaosPm = 0; q.amountPm = 1000; q.mustChange = true;
+    q.locks = LockSet{}; q.plants = pl;
+    const BKey& k = kBKeys[i % 9];
+    Bound b;
+    for (int tries = 0; tries < 20; ++tries) {
+      b = makeBound(r, k, static_cast<int>(r.in(0, 2)));
+      if (b.lo > b.hi) std::swap(b.lo, b.hi);
+      if (!inRange(g(home, k.p), b.lo, b.hi)) { b.set = true; break; }
+      b.set = false;
+    }
+    if (!b.set) continue;
+    q.bounds.v[static_cast<int>(k.p)] = b;
+    if (tested) ++*tested;
+    if (g(randomize(cur, home, q).settings, k.p) != g(clampedHome(home), k.p)) ++bad;
+  }
+  return bad;
+}
+void testRZ21() {
+  std::puts("RZ21: chaos 0 with bounds");
+  Plants a; a.centreIntoBound = true;
+  plant(rz21Violations(a) > 0, "RZ21 detects the centre clamped into the bound");
+  int n = 0;
+  check(rz21Violations(Plants{}, &n) == 0 && n > 3000, "RZ21: at chaos 0 every one of the nine keys returns home with a bound that excludes it (" + std::to_string(n) + " cases)");
+}
+
+// RZ22: a bound on a key that takes none changes nothing.
+int rz22Violations(const Plants& pl) {
+  Gen r(22);
+  int bad = 0;
+  for (int i = 0; i < 20000; ++i) {
+    Case c = makeCase(r);
+    c.cur.enabled = true; c.cur.arpEnabled = true;
+    c.rq.locks = LockSet{};   // rate drawn too
+    c.rq.plants = pl;
+    Request withB = c.rq;
+    for (int k = 0; k < kParamCount; ++k) {
+      const P p = static_cast<P>(k);
+      bool boundable = false;
+      for (const BKey& bk : kBKeys) boundable = boundable || bk.p == p;
+      if (boundable) continue;
+      const std::int64_t lo = r.in(kMin[k], std::min<std::int64_t>(kMax[k], kMin[k] + 30));
+      withB.bounds.v[k] = Bound{true, lo, lo + r.in(0, 3)};
+    }
+    if (!sameSettings(randomize(c.cur, c.home, c.rq).settings, randomize(c.cur, c.home, withB).settings)) ++bad;
+  }
+  return bad;
+}
+void testRZ22() {
+  std::puts("RZ22: bounds on other keys");
+  Plants a; a.rateReadsBound = true;
+  plant(rz22Violations(a) > 0, "RZ22 detects rate reading a bound");
+  check(rz22Violations(Plants{}) == 0, "RZ22: over 20,000 cases a bound set on every non-boundable key changes nothing");
+}
+
+// RZ23: steps under every bound and lock: no empty pick, and every drawn count's span within the bound.
+struct Rz23 { int empty = 0, span = 0, atFive = 0; };
+Rz23 rz23(const Plants& pl) {
+  Gen r(23);
+  Rz23 o;
+  for (int i = 0; i < 60000; ++i) {
+    Case c = makeCase(r);
+    c.cur.enabled = true; c.cur.arpEnabled = true;
+    c.rq.locks = LockSet{};
+    if (i % 3 == 1) c.rq.locks.set(P::StepSize);
+    if (i % 9 == 4) c.rq.locks.set(P::StepUnit);
+    c.cur.steps = static_cast<std::int32_t>(r.in(0, 8));
+    if (c.rq.locks.test(P::StepSize)) c.cur.stepSize = static_cast<std::int32_t>(r.chance(50) ? r.in(-4, 4) : r.in(-48, 48));
+    c.home.steps = static_cast<std::int32_t>(r.in(0, 8));
+    c.rq.verb = r.chance(50) ? Verb::Structure : Verb::Both;
+    c.rq.chaosPm = static_cast<std::uint32_t>(r.in(1, 1000));
+    c.rq.amountPm = 1000;
+    Bound b = makeBound(r, kBKeys[1], 2);
+    if (b.lo > b.hi) std::swap(b.lo, b.hi);
+    c.rq.bounds.v[static_cast<int>(P::Steps)] = b;
+    c.rq.plants = pl;
+    const Settings h = clampedHome(c.home);
+    const Result res = randomize(c.cur, c.home, c.rq);
+    o.empty += res.emptyPicks;
+    const Settings& x = res.settings;
+    const bool homeShape = x.steps == h.steps && x.stepSize == h.stepSize && x.stepUnit == h.stepUnit;
+    const bool curShape = x.steps == c.cur.steps && x.stepSize == c.cur.stepSize && x.stepUnit == c.cur.stepUnit;
+    if (x.steps >= 1 && x.steps != c.cur.steps && !homeShape && !curShape && x.steps != h.steps &&
+        std::abs(static_cast<std::int64_t>(x.steps) * x.stepSize) > (x.stepUnit == StepUnit::Semitones ? 24 : 14)) ++o.span;
+    if (x.steps >= 5 && x.steps != c.cur.steps && x.steps != h.steps) ++o.atFive;
+  }
+  return o;
+}
+void testRZ23() {
+  std::puts("RZ23: steps under bounds and locks");
+  Plants a; a.maxFitEight = true;
+  plant(rz23(a).empty > 0, "RZ23 detects maxFit taken as 8 (a count no size fits: an empty pick)");
+  const Rz23 o = rz23(Plants{});
+  check(o.empty == 0 && o.span == 0, "RZ23: over 60,000 cases (bounds anywhere in 0..8, size and unit locks, chaos 1..1000) no empty pick and every drawn count's span is within the bound (" + std::to_string(o.empty) + " empty, " + std::to_string(o.span) + " over the span)");
+  check(o.atFive > 0, "RZ23: with a small locked size a drawn count above 4 is reached (" + std::to_string(o.atFive) + " times)");
+}
+
+// RZ24: no freeze. Under a 0..4 bound a drawn 4 is an ordinary count: on the next click its size is redrawn.
+int rz24Redrawn(const Plants& pl, int* fours = nullptr) {
+  int redrawn = 0, n = 0;
+  Settings cur; cur.enabled = true; cur.steps = 4; cur.stepSize = 5; cur.stepUnit = StepUnit::Semitones;
+  Settings home = cur; home.steps = 1; home.stepSize = 12;
+  for (std::uint32_t k = 0; k < 3000; ++k) {
+    Request q; q.verb = Verb::Structure; q.seed = k * 7 + 1; q.click = k; q.chaosPm = 1000; q.amountPm = 1000; q.mustChange = false; q.plants = pl;
+    q.bounds.set(P::Steps, 0, 4);
+    const Settings x = randomize(cur, home, q).settings;
+    if (x.steps != 4) continue;
+    ++n;
+    if (x.stepSize != cur.stepSize) ++redrawn;
+  }
+  if (fours) *fours = n;
+  return redrawn;
+}
+void testRZ24() {
+  std::puts("RZ24: a drawn count never freezes");
+  Plants a; a.eHeldAtThree = true;
+  plant(rz24Redrawn(a) == 0, "RZ24 detects E held at 3 (a count of 4 keeps cur's size every time)");
+  int fours = 0;
+  const int redrawn = rz24Redrawn(Plants{}, &fours);
+  check(fours > 50 && redrawn > 0, "RZ24: under a 0..4 bound, of " + std::to_string(fours) + " results at steps 4 (home's 1), " + std::to_string(redrawn) + " draw a size other than cur's");
+}
+
+// RZ25: must change stays inside the bound; nothing inside = not movable; a locked small size moves steps inside the bound.
+struct Rz25 { int outside = 0, notReported = 0, lockedBad = 0, sawSix = 0, sawFour = 0; };
+Rz25 rz25(const Plants& pl) {
+  Rz25 o;
+  const std::uint64_t repeatsOnly = allStructureLocked().bits & ~(std::uint64_t{1} << static_cast<int>(P::Repeats));
+  Settings base; base.enabled = true;
+  for (std::uint32_t k = 0; k < 400; ++k) {
+    auto run = [&](Settings cur, Settings home, std::uint64_t locks, Bound b, P key) {
+      Request q; q.verb = Verb::Structure; q.seed = k; q.click = k * 3; q.chaosPm = 1 + k % 9; q.amountPm = 0; q.mustChange = true; q.plants = pl;
+      q.locks.bits = locks;
+      q.bounds.v[static_cast<int>(key)] = b;
+      return randomize(cur, home, q);
+    };
+    // repeats: home 0 or past the top, bound 4..6 from cur 3: only counts in the bound move, the lowest (design section 3).
+    for (int hr : {0, 12}) {
+      Settings cur = base; cur.repeats = 3;
+      Settings home = cur; home.repeats = hr;
+      const Result x = run(cur, home, repeatsOnly, Bound{true, 4, 6}, P::Repeats);
+      if (!inRange(x.settings.repeats, 4, 6) || x.settings.repeats != 4) ++o.outside;
+    }
+    // nothing inside the bound moves: cur at its top with home above it, or a bound below cur.
+    { Settings cur = base; cur.repeats = 8; Settings home = cur; home.repeats = 12;
+      const Result x = run(cur, home, repeatsOnly, Bound{true, 1, 8}, P::Repeats);
+      if (!x.nothingToDraw || x.settings.repeats != 8) ++o.notReported; }
+    { Settings cur = base; cur.repeats = 5; Settings home = cur; home.repeats = 0;
+      const Result x = run(cur, home, repeatsOnly, Bound{true, 1, 3}, P::Repeats);
+      if (!x.nothingToDraw || x.settings.repeats != 5) ++o.notReported; }
+    // a locked small size: cur.steps 5 with +3 semitones moves inside the bound 4..8, to 4 or to 6.
+    { Settings cur = base; cur.steps = 5; cur.stepSize = 3; cur.stepUnit = StepUnit::Semitones;
+      const std::uint64_t locks = (allStructureLocked().bits & ~(std::uint64_t{1} << static_cast<int>(P::Steps)));
+      const Result x = run(cur, cur, locks, Bound{true, 4, 8}, P::Steps);
+      if (x.nothingToDraw || !inRange(x.settings.steps, 4, 8) || x.settings.steps == 5) ++o.lockedBad;
+      o.sawSix += x.settings.steps == 6;
+      o.sawFour += x.settings.steps == 4; }
+    { Settings cur = base; cur.steps = 5; cur.stepSize = 3; cur.stepUnit = StepUnit::Semitones;
+      const std::uint64_t locks = (allStructureLocked().bits & ~(std::uint64_t{1} << static_cast<int>(P::Steps)));
+      const Result x = run(cur, cur, locks, Bound{true, 6, 8}, P::Steps);
+      if (x.nothingToDraw || x.settings.steps != 6) ++o.lockedBad; }
+  }
+  return o;
+}
+// The `steps` half of must change under a bound (design section 4; the cases are also dumped for the lab, see stepsMustCase). Four settings, each
+// with only the transposition group unlocked, amount 0 (nothing is drawn, so must change fires), home and bound as stated:
+//   a: cur 1, home 3, bound 0..1: steps stays in 0..1, and a move exists (0).
+//   b: cur 4, home 6, bound 0..8: E = 4, so home's 6 is an own shape and never a move; the only move is down, to 3.
+//   c: cur 3, +7 semitones, bound 0..4: steps moves to 2 or 4; a move to 4 breaks the span, so a size is forced: the span holds.
+//   d: cur 4, +5 semitones, bound 4..4: no count moves, so the size moves (to -5, the only other size 4 passes fit) and a move is reported.
+struct StepsCase { Settings cur, home; Bound b; };
+StepsCase stepsMustCase(int which) {
+  StepsCase t;
+  t.cur.enabled = true;
+  t.cur.stepUnit = StepUnit::Semitones;
+  t.cur.stepSize = 5;
+  if (which == 0) { t.cur.steps = 1; t.home = t.cur; t.home.steps = 3; t.b = Bound{true, 0, 1}; }
+  if (which == 1) { t.cur.steps = 4; t.home = t.cur; t.home.steps = 6; t.b = Bound{true, 0, 8}; }
+  if (which == 2) { t.cur.steps = 3; t.cur.stepSize = 7; t.home = t.cur; t.b = Bound{true, 0, 4}; }
+  if (which == 3) { t.cur.steps = 4; t.home = t.cur; t.b = Bound{true, 4, 4}; }
+  return t;
+}
+LockSet transpositionOnly() {
+  LockSet l = allStructureLocked();
+  l.set(P::Steps, false); l.set(P::StepUnit, false); l.set(P::StepSize, false);
+  return l;
+}
+struct Rz25Steps { int a = 0, b = 0, c = 0, d = 0, sawFour = 0, sawTwo = 0; };
+Rz25Steps rz25Steps(const Plants& pl) {
+  Rz25Steps o;
+  for (std::uint32_t k = 0; k < 400; ++k) {
+    for (int w = 0; w < 4; ++w) {
+      const StepsCase t = stepsMustCase(w);
+      Request q; q.verb = Verb::Structure; q.seed = k; q.click = k * 3; q.chaosPm = 1 + k % 9; q.amountPm = 0; q.mustChange = true; q.plants = pl;
+      q.locks = transpositionOnly();
+      q.bounds.set(P::Steps, t.b.lo, t.b.hi);
+      const Result x = randomize(t.cur, t.home, q);
+      const Settings& s = x.settings;
+      const std::int64_t span = std::abs(static_cast<std::int64_t>(s.steps) * s.stepSize);
+      if (w == 0 && (x.nothingToDraw || !inRange(s.steps, 0, 1))) ++o.a;
+      if (w == 1 && (x.nothingToDraw || s.steps != 3)) ++o.b;
+      if (w == 2) {
+        if (x.nothingToDraw || (s.steps != 2 && s.steps != 4) || span > 24) ++o.c;
+        o.sawFour += s.steps == 4;
+        o.sawTwo += s.steps == 2;
+      }
+      if (w == 3 && (x.nothingToDraw || s.steps != 4 || s.stepSize != -5 || s.stepUnit != StepUnit::Semitones)) ++o.d;
+    }
+  }
+  return o;
+}
+void testRZ25Steps() {
+  std::puts("RZ25 (steps): must change's steps half, and the two E sites of its size moves");
+  Plants a; a.stepsMoveNoRange = true;
+  Plants b; b.stepsMoveNoOwn = true;
+  Plants c; c.forcedSizeAtThree = true;
+  Plants d; d.sizeMoveAtThree = true;
+  plant(rz25Steps(a).a > 0, "RZ25 detects must change's steps moves ignoring the bound (home 3 outside 0..1)");
+  plant(rz25Steps(b).b > 0, "RZ25 detects a must-change steps move into a player's-own-shape count (home 6 above E = 4)");
+  plant(rz25Steps(c).c > 0, "RZ25 detects the forced size of a must-change steps move stopping at the literal 3 (a move to 4 at +7 breaks the span)");
+  plant(rz25Steps(d).d > 0, "RZ25 detects the must-change size move stopping at cur.steps 3 (a count of 4 never moves its size)");
+  const Rz25Steps o = rz25Steps(Plants{});
+  check(o.a == 0, "RZ25: cur 1, home 3, bound 0..1: steps stays inside the bound");
+  check(o.b == 0, "RZ25: cur 4, home 6, bound 0..8: home 6 is never a must-change move (steps moves to 3)");
+  check(o.c == 0 && o.sawFour > 0 && o.sawTwo > 0, "RZ25: cur 3, +7, bound 0..4: a move to 4 keeps the span within 24 (to 4 " + std::to_string(o.sawFour) + " times, to 2 " + std::to_string(o.sawTwo) + ")");
+  check(o.d == 0, "RZ25: cur 4, +5, bound 4..4: no count moves, the size moves to -5 and a move is reported");
+}
+void testRZ25() {
+  std::puts("RZ25: must change inside the bound");
+  Plants a; a.homeIsMustChange = true;
+  plant(rz25(a).outside > 0, "RZ25 detects home admitted as a must-change move");
+  const Rz25 o = rz25(Plants{});
+  check(o.outside == 0, "RZ25: repeats' must change from 3 with home 0 or 12 and a bound 4..6 always moves to 4, never to home");
+  check(o.notReported == 0, "RZ25: with no count inside the bound above cur, must change reports nothingToDraw and changes nothing");
+  check(o.lockedBad == 0 && o.sawSix > 0 && o.sawFour > 0, "RZ25: a locked +3 with steps 5 moves inside the bound (to 4 " + std::to_string(o.sawFour) + " times, to 6 " + std::to_string(o.sawSix) + " times)");
+}
+
+// RZ26: the sweeps RZ3 (validity, no empty pick), RZ7 (nesting) and RZ11 (must change) over random bounds, each coverage counter above 0.
+struct Rz26 { int invalid = 0, empty = 0, nest = 0, silent = 0, excl = 0, wide = 0, steps4 = 0, repMust = 0; };
+Rz26 rz26(bool unset) {
+  Rz26 o;
+  Gen r(26);
+  for (int i = 0; i < 40000; ++i) {   // RZ3's tweaks and its validity / empty-pick assertions
+    Case c = makeCase(r);
+    if (i % 7 == 0) { c.cur.repeats = static_cast<std::int32_t>(r.in(9, 16)); c.home.repeats = static_cast<std::int32_t>(r.in(0, 8)); }
+    if (i % 5 == 0) { c.home.steps = static_cast<std::int32_t>(r.in(0, 8)); c.home.stepUnit = r.chance(50) ? StepUnit::Semitones : StepUnit::Degrees; }
+    if (i % 11 == 0) { c.cur.steps = 3; c.cur.stepSize = 12; c.home.steps = 3; c.rq.locks.set(P::StepSize); c.rq.chaosPm = static_cast<std::uint32_t>(r.in(1, 200)); }
+    if (i % 2 == 0) { c.cur.enabled = true; c.cur.arpEnabled = true; c.rq.locks = LockSet{}; }
+    c.rq.bounds = randomBounds(r, unset);
+    const Settings h = clampedHome(c.home);
+    const Result res = randomize(c.cur, c.home, c.rq);
+    if (!validSettings(res.settings)) ++o.invalid;
+    o.empty += res.emptyPicks;
+    for (const BKey& k : kBKeys) {
+      const Bound& b = c.rq.bounds.at(k.p);
+      const std::int64_t v = g(res.settings, k.p);
+      if (!b.set || v == g(c.cur, k.p) || v == g(h, k.p)) continue;
+      const std::int64_t lo = std::min(b.lo, b.hi), hi = std::max(b.lo, b.hi);
+      if ((lo > k.bandLo || hi < k.bandHi) && inRange(v, k.bandLo, k.bandHi)) ++o.excl;   // drawn, inside a bound that left out a band value
+      if (!inRange(v, k.bandLo, k.bandHi)) ++o.wide;                                       // drawn outside the band: only a widening bound allows it
+    }
+    if (c.rq.bounds.at(P::Steps).set && res.settings.steps == 4 && c.cur.steps != 4 && h.steps != 4) ++o.steps4;
+  }
+  for (int i = 0; i < 12000; ++i) {   // RZ7's amount nesting, per verb, must change off
+    Case c = makeCase(r);
+    c.cur.enabled = true; c.cur.arpEnabled = true;
+    if (i % 2 == 0) c.rq.locks = LockSet{};
+    if (c.rq.verb == Verb::Both) c.rq.verb = Verb::Values;
+    c.rq.mustChange = false;
+    c.rq.chaosPm = static_cast<std::uint32_t>(r.chance(50) ? 1000 : r.in(1, 1000));
+    c.rq.bounds = randomBounds(r, unset);
+    Request a = c.rq, b = c.rq;
+    a.amountPm = static_cast<std::uint32_t>(r.in(0, 700));
+    b.amountPm = static_cast<std::uint32_t>(r.in(a.amountPm, 1000));
+    const Result ra = randomize(c.cur, c.home, a), rb = randomize(c.cur, c.home, b);
+    for (int k = 0; k < kParamCount; ++k) {
+      const P p = static_cast<P>(k);
+      if (g(ra.settings, p) != g(c.cur, p) && g(rb.settings, p) != g(ra.settings, p)) { ++o.nest; break; }
+    }
+  }
+  for (int i = 0; i < 20000; ++i) {   // RZ11's must change; a quarter leave only repeats movable, to see a bound limit its move
+    Case c = makeCase(r);
+    c.rq.verb = Verb::Structure;
+    c.rq.mustChange = true;
+    c.rq.chaosPm = static_cast<std::uint32_t>(i % 4 == 0 ? r.in(1, 5) : r.in(1, 1000));
+    c.rq.bounds = randomBounds(r, unset);
+    const bool repOnly = i % 4 == 1;
+    if (repOnly) {
+      c.cur.enabled = true; c.cur.arpEnabled = true; c.cur.repeats = static_cast<std::int32_t>(r.in(1, 8));
+      c.rq.amountPm = 0;
+      c.rq.locks.bits = allStructureLocked().bits & ~(std::uint64_t{1} << static_cast<int>(P::Repeats));
+    }
+    const Result res = randomize(c.cur, c.home, c.rq);
+    if (!res.nothingToDraw && !structureDiffers(res.settings, c.cur)) ++o.silent;
+    if (repOnly && c.rq.bounds.at(P::Repeats).set) {
+      Request plain = c.rq; plain.bounds = Bounds{};
+      const Result r0 = randomize(c.cur, c.home, plain);
+      if (res.settings.repeats != r0.settings.repeats || res.nothingToDraw != r0.nothingToDraw) ++o.repMust;
+    }
+  }
+  return o;
+}
+bool rz26Ok(const Rz26& o) { return o.invalid == 0 && o.empty == 0 && o.nest == 0 && o.silent == 0; }
+bool rz26Covered(const Rz26& o) { return o.excl > 0 && o.wide > 0 && o.steps4 > 0 && o.repMust > 0; }
+void testRZ26() {
+  std::puts("RZ26: the sweeps over random bounds");
+  plant(!rz26Covered(rz26(true)), "RZ26 detects bounds generated unset (every coverage counter stays 0)");
+  const Rz26 o = rz26(false);
+  check(rz26Ok(o), "RZ26: validity, no empty pick, amount nesting and must change hold over random bounds (" + std::to_string(o.invalid) + " invalid, " + std::to_string(o.empty) + " empty, " + std::to_string(o.nest) + " nesting, " + std::to_string(o.silent) + " silent)");
+  check(rz26Covered(o), "RZ26: coverage: a bound excluding a band value drawn " + std::to_string(o.excl) + ", a widening bound drawn outside the band " + std::to_string(o.wide) + ", steps drawn at 4 " + std::to_string(o.steps4) + ", a repeats must change limited by a bound " + std::to_string(o.repMust));
+}
+// The second pinned digest: 10,000 results with bounds (tests/core/randomize_digest.txt, the line "bounds <hex>").
+std::uint64_t digestOfBounds(int n) {
+  Gen r(20261129);
+  std::uint64_t h = 0xCBF29CE484222325ull;
+  for (int i = 0; i < n; ++i) {
+    Case c = makeCase(r);
+    c.rq.bounds = randomBounds(r);
+    const Result res = randomize(c.cur, c.home, c.rq);
+    for (int k = 0; k < kParamCount; ++k) h = fnvMix(h, static_cast<std::uint64_t>(g(res.settings, static_cast<P>(k))));
+    h = fnvMix(h, res.changed);
+    h = fnvMix(h, (res.nothingToDraw ? 1u : 0u) | (static_cast<std::uint64_t>(res.emptyPicks) << 1));
+  }
+  return h;
+}
+void testRZ27() {
+  std::puts("RZ27: the bounds digest");
+  const std::uint64_t d = digestOfBounds(10000);
+  std::string pinned;
+  { std::ifstream f(ARP_RANDOMIZE_DIGEST_FILE); std::string line; while (std::getline(f, line)) if (line.rfind("bounds ", 0) == 0) { pinned = line.substr(7); break; } }
+  check(d == digestOfBounds(10000), "RZ27: the same 10,000 bounded inputs give the same results twice");
+  check(pinned == hex(d), "RZ27: the 10,000-call digest with bounds equals tests/core/randomize_digest.txt (" + hex(d) + (pinned == hex(d) ? "" : ", pinned " + (pinned.empty() ? std::string("missing") : pinned)) + ")");
+}
+
 // ---------------------------------------------------------------------------------------------------- the API's small promises
 void testApi() {
   std::puts("randomize API");
@@ -739,13 +1260,55 @@ void dumpRandomizeCases() {
     { LockSet u; u.set(P::ChordEnabled); Settings s = base; s.chordEnabled = (k % 2) == 0; targeted(s, u, k * 10 + 8); }
     { LockSet u; u.set(P::Rate); u.set(P::Repeats); Settings s = base; s.repeats = 3; s.rate = Rate::R1_8; targeted(s, u, k * 10 + 9); }
   }
-  std::printf("{\"format\": \"arp-randomize-cases/1\", \"note\": \"GENERATED by arp_tests --dump-randomize-cases (SPEC 15 known answers for the lab twin: 300 random cases, then targeted must-change cases); tools/core_params_check.py checks it is current\", \"cases\": [\n");
+  // Bounds (design randomize-bounds section 5; format /2): 300 random cases with bounds on every style (narrow, wide, anywhere, equal to the band,
+  // reversed), the steps bound 0..4 (a drawn 4 redrawn), a locked small size, and repeats' must change with home outside the bound. Each bounds
+  // case carries "bounds": [[ParamId, lo, hi], ...], RAW (the function clamps and swaps), so the lab's port is checked on clamp and swap too.
+  {
+    Gen b(4242);
+    for (int i = 0; i < 300; ++i) {
+      Case c = makeCase(b);
+      c.cur.enabled = true; c.cur.arpEnabled = true;
+      if (i % 2 == 0) c.rq.locks = LockSet{};
+      c.rq.bounds = randomBounds(b);
+      if (i % 5 == 0) {   // out-of-range and reversed ends, raw
+        // Two statements, not two draws in one call: C++ leaves the order of function arguments unspecified (clang draws left to
+        // right, gcc right to left), which made these cases differ between macOS and CI's Linux. lo first keeps the committed cases.
+        const std::int64_t lo = b.in(-2, 3);
+        const std::int64_t hi = b.in(2, 12);
+        c.rq.bounds.set(P::Steps, lo, hi);
+      }
+      cases.push_back(c);
+    }
+    Settings s0 = base; s0.steps = 5; s0.stepSize = 3;
+    for (std::uint32_t k = 0; k < 20; ++k) {
+      { LockSet u; u.set(P::Steps); Settings s = s0; targeted(s, u, 1000 + k * 10 + 1); cases.back().rq.bounds.set(P::Steps, 4, 8); }
+      { LockSet u; u.set(P::Repeats); Settings s = base; s.repeats = 3; targeted(s, u, 1000 + k * 10 + 2); cases.back().home.repeats = 0; cases.back().rq.bounds.set(P::Repeats, 4, 6); }
+      { LockSet u; u.set(P::Repeats); Settings s = base; s.repeats = 8; targeted(s, u, 1000 + k * 10 + 3); cases.back().home.repeats = 12; cases.back().rq.bounds.set(P::Repeats, 1, 8); }
+      { Case c; c.cur = base; c.cur.steps = 4; c.cur.stepSize = 5; c.home = c.cur; c.home.steps = 1; c.home.stepSize = 12;
+        c.rq.verb = Verb::Structure; c.rq.seed = 7 * k + 1; c.rq.click = k; c.rq.chaosPm = 1000; c.rq.amountPm = 1000; c.rq.mustChange = false;
+        c.rq.bounds.set(P::Steps, 0, 4); cases.push_back(c); }
+    }
+    // The `steps` half of must change under a bound (testRZ25Steps's four settings, transposition unlocked only, amount 0), 10 seeds each.
+    for (std::uint32_t k = 0; k < 10; ++k)
+      for (int w = 0; w < 4; ++w) {
+        const StepsCase t = stepsMustCase(w);
+        LockSet u; u.set(P::Steps); u.set(P::StepUnit); u.set(P::StepSize);
+        targeted(t.cur, u, 2000 + k * 10 + static_cast<std::uint32_t>(w));
+        cases.back().home = t.home;
+        cases.back().rq.bounds.set(P::Steps, t.b.lo, t.b.hi);
+      }
+  }
+  std::printf("{\"format\": \"arp-randomize-cases/2\", \"note\": \"GENERATED by arp_tests --dump-randomize-cases (SPEC 15 known answers for the lab twin: 300 random cases, then targeted must-change cases, then cases with per-key bounds); tools/core_params_check.py checks it is current\", \"cases\": [\n");
   for (std::size_t i = 0; i < cases.size(); ++i) {
     const Case& c = cases[i];
     const Result res = randomize(c.cur, c.home, c.rq);
-    std::printf("%s{\"verb\": %d, \"seed\": %u, \"click\": %u, \"corner\": %u, \"chaos\": %u, \"amount\": %u, \"mustChange\": %s, \"locks\": \"%016llx\", \"cur\": %s, \"home\": %s, \"out\": %s, \"changed\": \"%016llx\", \"nothingToDraw\": %s}",
+    std::string bnd;
+    for (int k = 0; k < kParamCount; ++k)
+      if (c.rq.bounds.v[k].set) bnd += (bnd.empty() ? "" : ",") + std::string("[") + std::to_string(k) + "," + std::to_string(c.rq.bounds.v[k].lo) + "," + std::to_string(c.rq.bounds.v[k].hi) + "]";
+    std::printf("%s{\"verb\": %d, \"seed\": %u, \"click\": %u, \"corner\": %u, \"chaos\": %u, \"amount\": %u, \"mustChange\": %s, \"locks\": \"%016llx\", \"cur\": %s, \"home\": %s, \"out\": %s, \"changed\": \"%016llx\", \"nothingToDraw\": %s%s}",
                 i ? ",\n" : "", static_cast<int>(c.rq.verb), c.rq.seed, c.rq.click, c.rq.corner, c.rq.chaosPm, c.rq.amountPm, c.rq.mustChange ? "true" : "false",
-                static_cast<unsigned long long>(c.rq.locks.bits), arr(c.cur).c_str(), arr(c.home).c_str(), arr(res.settings).c_str(), static_cast<unsigned long long>(res.changed), res.nothingToDraw ? "true" : "false");
+                static_cast<unsigned long long>(c.rq.locks.bits), arr(c.cur).c_str(), arr(c.home).c_str(), arr(res.settings).c_str(), static_cast<unsigned long long>(res.changed), res.nothingToDraw ? "true" : "false",
+                bnd.empty() ? "" : (", \"bounds\": [" + bnd + "]").c_str());
   }
   std::printf("\n]}\n");
 }
@@ -768,6 +1331,18 @@ void runRandomizeTests() {
   testRZ13();
   testRZ14();
   testRZ16();
+  testRZ17();
+  testRZ18();
+  testRZ19();
+  testRZ20();
+  testRZ21();
+  testRZ22();
+  testRZ23();
+  testRZ24();
+  testRZ25();
+  testRZ25Steps();
+  testRZ26();
+  testRZ27();
 }
 
 }  // namespace arp_test

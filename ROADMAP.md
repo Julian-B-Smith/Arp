@@ -347,6 +347,8 @@ Scoped at the post-1.0 gate with the human: where the step sequencer begins
      Done: horde keeps `discrete`, so the presets wait on nothing but this order (D-055).
   2. **Optional per-key randomize bounds** (approved; alongside): numeric keys, clamped to the legal range, byte-identical
      with none given; SPEC §15 amended and re-pinned, with a plant.
+     **Built 2026-11-29** (`f58d8c5`, the critic's fixes `5810212`): RZ17-RZ27 with plants, SPEC §15.10, the lab port; reviewed by an
+     Opus critic (ACCEPT WITH FIXES, fixes applied). Our notice to horde: seq 20, `integrations/hypersaw/notice-randomize-bounds.md`.
   3. **Init and starter presets (B550):** enums by name in a `names` map, `basis` 0, drafted by the lead, judged by the
      human by ear; then the preset goldens; then the readiness notice.
 

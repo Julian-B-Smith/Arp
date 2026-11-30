@@ -70,14 +70,16 @@ plant(banned(core + "\nconst t = performance.now();") && banned(core + "\nsetTim
   check(isDeepStrictEqual(specR, X.ARP_RANDOMIZE), "embedded ARP_RANDOMIZE deep-equals spec/randomize.json");
 
   const kc = JSON.parse(readFileSync(new URL("../tests/core/randomize_cases.json", import.meta.url), "utf8"));
-  if (kc.format !== "arp-randomize-cases/1" || !Array.isArray(kc.cases) || kc.cases.length === 0) throw new Error("lab_smoke: randomize_cases.json has an unknown format or no cases");
+  if (kc.format !== "arp-randomize-cases/2" || !Array.isArray(kc.cases) || kc.cases.length === 0) throw new Error("lab_smoke: randomize_cases.json has an unknown format or no cases");
   const bitsOf = hex => { const b = BigInt("0x" + hex); return Array.from({ length: 50 }, (_, i) => ((b >> BigInt(i)) & 1n) === 1n); };
   const hexOf = list => list.reduce((a, i) => a | (1n << BigInt(i)), 0n).toString(16).padStart(16, "0");
   // The cases the port gets wrong, as strings (empty = every case reproduced exactly).
+  // /2 (D-059): a case may carry "bounds": [[ParamId, lo, hi], ...], raw; the port clamps and swaps them itself. No field = no bounds, as in /1.
+  const boundsOf = k => { const b = []; for (const [i, lo, hi] of k.bounds || []) b[i] = { lo, hi }; return b; };
   const caseMisses = P => {
     const bad = [];
     kc.cases.forEach((k, n) => {
-      const r = P.arpRandomize(k.cur, k.home, { verb: k.verb, seed: k.seed, click: k.click, corner: k.corner, chaos: k.chaos, amount: k.amount, mustChange: k.mustChange, locks: bitsOf(k.locks) });
+      const r = P.arpRandomize(k.cur, k.home, { verb: k.verb, seed: k.seed, click: k.click, corner: k.corner, chaos: k.chaos, amount: k.amount, mustChange: k.mustChange, locks: bitsOf(k.locks), bounds: boundsOf(k) });
       const why = !isDeepStrictEqual(r.settings, k.out) ? "settings" : hexOf(r.changed) !== k.changed ? "changed mask" : r.nothingToDraw !== k.nothingToDraw ? "nothingToDraw" : r.emptyPicks !== 0 ? "emptyPicks" : null;
       if (why) bad.push(`#${n} (${why})`);
     });
@@ -86,8 +88,27 @@ plant(banned(core + "\nconst t = performance.now();") && banned(core + "\nsetTim
   // Plants: a perturbed port must miss at least one case, or the check is blind. Each is a one-line edit of the CORE source.
   const edit = (from, to) => { if (core.split(from).length !== 2) throw new Error("lab_smoke: randomize plant anchor not unique: " + from); return build(core.replace(from, to)); };
   const saltOff = edit("(c.seed ^ d.salt ^", "(c.seed ^ (d.salt + 1) ^"), keepReversed = edit("if (!rzBelow(rzRd(c, key, RZ_KEEP), c.chaos)) return home;", "if (rzBelow(rzRd(c, key, RZ_KEEP), c.chaos)) return home;"),
-    bandWide = edit("for (let v = band[0]; v <= band[1]; v++) cs.add(v - lo);", "for (let v = band[0]; v <= band[1] + 1; v++) cs.add(v - lo);"),
+    bandWide = edit("for (let v = e.lo; v <= e.hi; v++) cs.add(v - lo);", "for (let v = e.lo; v <= e.hi + 1; v++) cs.add(v - lo);"),
     mustKey = edit("rzOrderedMove(c, RZ_ID_TRANSPOSITION, cs, cur[rzId.steps], apply)", "rzOrderedMove(c, RZ_KEY[rzId.steps], cs, cur[rzId.steps], apply)");
+  // The bounds' plants (D-059): each is one edit of the port's bound handling and must miss at least one of the /2 cases.
+  const noSwap = edit("if (lo > hi) [lo, hi] = [hi, lo];", "if (false) [lo, hi] = [hi, lo];"),
+    noBounds = edit("const band = RZ_BAND(k), i = rzId[k], bd = c.bounds[i];", "const band = RZ_BAND(k), i = rzId[k], bd = null;"),
+    maxFitEight = edit("return e.set ? Math.min(e.hi, RZ_MAXFIT) : e.hi; };", "return e.set ? Math.min(e.hi, 8) : e.hi; };"),
+    mustHome = edit("if ((hr === 0 || hr > cr) && (withCur || !e.set)) cs.add(hr);", "if (hr === 0 || hr > cr) cs.add(hr);"),
+    moveNoRange = edit("if (v >= e.lo && v <= e.hi && (sizeLocked || v <= own)) cs.add(v);", "if (sizeLocked || v <= own) cs.add(v);"),
+    moveNoOwn = edit("if (v >= e.lo && v <= e.hi && (sizeLocked || v <= own)) cs.add(v);", "if (v >= e.lo && v <= e.hi) cs.add(v);"),
+    forcedAtThree = edit("if (!zL && i > 0 && i <= rzOwnAbove(c) && Math.abs", "if (!zL && i > 0 && i <= 3 && Math.abs"),
+    sizeMoveAtThree = edit("cur[rzId.steps] > rzOwnAbove(c)) return false;", "cur[rzId.steps] > 3) return false;"),
+    noClamp = edit("let lo = clamp(bd.lo, capLo, capHi), hi = clamp(bd.hi, capLo, capHi);", "let lo = bd.lo, hi = bd.hi;");
+  plant(caseMisses(noSwap).length > 0, "known answers detect a reversed bound that is not swapped (" + caseMisses(noSwap).length + " cases differ)");
+  plant(caseMisses(noBounds).length > 0, "known answers detect bounds that are ignored (" + caseMisses(noBounds).length + " cases differ)");
+  plant(caseMisses(maxFitEight).length > 0, "known answers detect steps' maxFit taken as 8 (" + caseMisses(maxFitEight).length + " cases differ)");
+  plant(caseMisses(mustHome).length > 0, "known answers detect home admitted as a repeats must-change move (" + caseMisses(mustHome).length + " cases differ)");
+  plant(caseMisses(moveNoRange).length > 0, "known answers detect must change's steps moves ignoring the bound (" + caseMisses(moveNoRange).length + " cases differ)");
+  plant(caseMisses(moveNoOwn).length > 0, "known answers detect a must-change steps move into a player's-own-shape count (" + caseMisses(moveNoOwn).length + " cases differ)");
+  plant(caseMisses(forcedAtThree).length > 0, "known answers detect the forced size of a must-change steps move stopping at 3 (" + caseMisses(forcedAtThree).length + " cases differ)");
+  plant(caseMisses(sizeMoveAtThree).length > 0, "known answers detect the must-change size move stopping at cur.steps 3 (" + caseMisses(sizeMoveAtThree).length + " cases differ)");
+  plant(caseMisses(noClamp).length > 0, "known answers detect a bound that is not clamped into the legal range (" + caseMisses(noClamp).length + " cases differ)");
   plant(caseMisses(saltOff).length > 0, "known answers detect a draw salt off by one (" + caseMisses(saltOff).length + " cases differ)");
   plant(caseMisses(keepReversed).length > 0, "known answers detect a reversed keep test (" + caseMisses(keepReversed).length + " cases differ)");
   plant(caseMisses(bandWide).length > 0, "known answers detect a value band one wider (" + caseMisses(bandWide).length + " cases differ)");
