@@ -6,6 +6,9 @@
 # With no REV the core is HEAD's, and core/ must have no uncommitted change, so the commit recorded in each file is the core that made it. With a git REV
 # (a commit) the core files of THAT commit are read out with `git show` (read-only; the working tree is not touched) and built from a scratch directory,
 # as tools/core_digest.sh does. The generator (tests/core/goldens.cpp, stream_digest.h) comes from the working tree either way.
+# It also cuts the factory-preset goldens (D-068): tests/core/goldens/presets/<stem>.txt, one per file of presets/factory/, what the shipped core plays for the
+# preset (loaded through tests/core/preset_load.h from `tools/gen_presets.py --flat`) over the renderer's shared phrase; each header also records the sha256 of the
+# preset's flat input lines and of its JSON file. Same commit rule, same single writer.
 # The check is not here: tools/core_test.sh runs arp_goldens on both int128 paths and diffs it against these files, after its must-fail plants.
 #
 # Builds with plain c++ (not cmake), absolute paths, -O2, no defines: the goldens are integer-exact and do not depend on the optimisation level.
@@ -25,18 +28,19 @@ if [ -n "$rev" ]; then
   while read -r f; do
     mkdir -p "$core/$(dirname "${f#core/}")"
     git -C "$repo" show "$commit:$f" >"$core/${f#core/}" || { echo "FAIL  core_golden: cannot read $f at $commit"; exit 1; }
-  done < <(git -C "$repo" ls-tree -r --name-only "$commit" core | grep -E '^core/(include/.*\.h|src/core\.cpp)$')
+  done < <(git -C "$repo" ls-tree -r --name-only "$commit" core | grep -E '^core/(include/.*\.h|src/(core|randomize)\.cpp)$')
 else
   [ -z "$(git -C "$repo" status --porcelain -- core)" ] || { echo "FAIL  core_golden: core/ has uncommitted changes; commit them first, or name a REV, so the recorded commit is the core that cut the goldens"; exit 1; }
   commit="$(git -C "$repo" rev-parse HEAD)"
   core="$repo/core"
 fi
-[ -f "$core/src/core.cpp" ] && [ -f "$core/include/arp/bank_data.h" ] || { echo "FAIL  core_golden: no core with a bank found in $core"; exit 1; }
+[ -f "$core/src/core.cpp" ] && [ -f "$core/src/randomize.cpp" ] && [ -f "$core/include/arp/bank_data.h" ] || { echo "FAIL  core_golden: no core with a bank found in $core"; exit 1; }
 sha() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1; else sha256sum "$1" | cut -d' ' -f1; fi; }
 note="# cut from core/ at commit $commit by tools/core_golden.sh cut: core/src/core.cpp sha256 $(sha "$core/src/core.cpp"), core/include/arp/bank_data.h sha256 $(sha "$core/include/arp/bank_data.h"); generator tests/core/goldens.cpp sha256 $(sha "$repo/tests/core/goldens.cpp"), tests/core/stream_digest.h sha256 $(sha "$repo/tests/core/stream_digest.h")"
 
 tests="$repo/tests/core"
-"$cxx" -std=c++20 -O2 -DNDEBUG -Wall -Wextra -I"$core/include" -I"$tests" "$tests/goldens.cpp" "$core/src/core.cpp" -o "$work/arp_goldens" || { echo "FAIL  core_golden: the generator does not build against core/ at $commit"; exit 1; }
+# randomize.cpp is linked because preset_load.h (the preset goldens) loads presets through the core's own parameter API, rnd::setParam.
+"$cxx" -std=c++20 -O2 -DNDEBUG -Wall -Wextra -I"$core/include" -I"$tests" "$tests/goldens.cpp" "$core/src/core.cpp" "$core/src/randomize.cpp" -o "$work/arp_goldens" || { echo "FAIL  core_golden: the generator does not build against core/ at $commit"; exit 1; }
 mkdir -p "$work/out"
 "$work/arp_goldens" "$work/out" || { echo "FAIL  core_golden: the generator failed"; exit 1; }
 
@@ -53,3 +57,23 @@ for f in "$dest"/*.txt; do
 done
 echo "wrote $n goldens to tests/core/goldens/"
 echo "${note#\# }"
+
+# The factory presets (D-068). The flat input is what the renderer and the preset gate read; each file's header names the sha256 of ITS flat lines and of its JSON.
+python3 "$repo/tools/gen_presets.py" --flat >"$work/presets.flat" || { echo "FAIL  core_golden: tools/gen_presets.py --flat failed"; exit 1; }
+mkdir -p "$work/pout"
+"$work/arp_goldens" --presets "$work/presets.flat" "$work/pout" || { echo "FAIL  core_golden: the preset generator failed (a preset that does not load is a failure)"; exit 1; }
+pdest="$dest/presets"
+mkdir -p "$pdest"
+pn=0
+for f in "$work/pout"/*.txt; do
+  [ -f "$f" ] || continue
+  stem="$(basename "$f" .txt)"
+  flat_sha="$(awk -v s="$stem" '$1 == "preset" { on = ($2 == s) } on { print }' "$work/presets.flat" | { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi; } | cut -d' ' -f1)"
+  pnote="$note; tests/core/preset_load.h sha256 $(sha "$tests/preset_load.h"), tests/core/preset_phrase.h sha256 $(sha "$tests/preset_phrase.h"); preset input sha256 $flat_sha (its lines of tools/gen_presets.py --flat), presets/factory/$stem.json sha256 $(sha "$repo/presets/factory/$stem.json")"
+  awk -v note="$pnote" 'NR == 2 { print note } { print }' "$f" >"$pdest/$stem.txt"
+  pn=$((pn + 1))
+done
+for f in "$pdest"/*.txt; do
+  [ -f "$f" ] && [ ! -f "$work/pout/$(basename "$f")" ] && echo "NOTE  core_golden: presets/$(basename "$f") is committed but its preset is no longer in presets/factory; left in place (tools/core_test.sh will name it)"
+done
+echo "wrote $pn preset goldens to tests/core/goldens/presets/"

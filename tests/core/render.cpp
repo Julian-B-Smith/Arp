@@ -35,6 +35,7 @@
 #include "alloc_hook.h"
 #include "arp/core.h"
 #include "preset_load.h"
+#include "preset_phrase.h"
 
 using namespace arp;
 
@@ -457,9 +458,7 @@ std::vector<Scenario> buildScenarios() {
 
 // ---------------------------------------------------------------- the factory presets over the shared phrase (D-063)
 
-// The shared phrase (docs/design/factory-presets.md, ruled D-063): a held C minor seventh chord (C3 Eb3 G3 Bb3) for two bars, a re-strike,
-// then a dyad (C3 G3) for one bar, 120 BPM in 4/4, horde's song scale C natural minor. Octaves: C4 = key 60, so C3 = key 48. The re-strike
-// is the chord released and pressed again (a new gesture), held a bar; a gap follows, then the dyad. (Lead's reading of the ruled sentence.)
+// The shared phrase (docs/design/factory-presets.md, ruled D-063) is defined once, in preset_phrase.h, which the preset goldens use too.
 std::vector<Scenario> buildPresetScenarios(const std::vector<arp_test::LoadedPreset>& presets) {
   std::vector<Scenario> all;
   int n = 0;
@@ -474,20 +473,16 @@ std::vector<Scenario> buildPresetScenarios(const std::vector<arp_test::LoadedPre
         "except the module switch (`enabled`), which every preset but Init turns on and which is not listed. "
         "In Init the arp is off: the quiet sine is the held keys passed around it, not a sound to judge.");
     s.s0 = p.settings;
-    s.scale0 = Scale{0, kMinor};
+    s.scale0 = Scale{0, arp_test::kPhraseScaleMask};
     s.extra.push_back("Horde's scale: C natural minor");
     s.extra.push_back("presets/factory/" + p.id + ".json");
     if (!p.settings.enabled) {
       s.direct = true;   // Init has the arp OFF (D-063): horde routes the input around it, so the held keys are what is heard
       s.extra.push_back("The arp is off in this preset: the quiet sine is the held keys, passed around the arp. It is not a sound to judge");
     }
-    s.hold(0, 7.75, {55, 48, 58, 51});   // G3 C3 Bb3 Eb3: out of order (D-064), so `played` differs from `up`
-    s.hold(8, 12, {55, 48, 58, 51});
-    s.hold(14, 18, {48, 55});
-    s.label(0, "chord, two bars");
-    s.label(8, "chord struck again");
-    s.label(14, "two notes");
-    s.lengthBeats = 19;
+    for (const arp_test::PhraseNote& k : arp_test::phraseNotes(kSr)) s.notes.push_back({k.on, k.off, k.key, k.vel, k.id});   // preset_phrase.h: shared with the goldens
+    for (const arp_test::PhraseHold& h : arp_test::kPhraseHolds) s.label(h.on, h.label);
+    s.lengthBeats = arp_test::kPhraseBeats;
     all.push_back(std::move(s));
   }
   return all;
