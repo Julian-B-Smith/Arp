@@ -160,7 +160,7 @@ A difference is investigated against the spec, which wins.
   - an independent critic review (sourced separately from the author) has no
     open HIGH findings;
   - the human's playing sign-off is recorded here;
-  - the readiness notice is filed in our `integrations/hypersaw/` (the provider's mailbox, INTEGRATIONS rule zero, as every notice since seq 4).
+  - the readiness notice is filed in our `integrations/hypersaw/` (the provider's mailbox, INTEGRATIONS rule zero; seq 21, 2026-12-07).
 
   **Due 2026-12-11.**
 
