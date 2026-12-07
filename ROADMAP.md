@@ -160,7 +160,7 @@ A difference is investigated against the spec, which wins.
   - an independent critic review (sourced separately from the author) has no
     open HIGH findings;
   - the human's playing sign-off is recorded here;
-  - the readiness notice is filed in horde's `integrations/arp/`.
+  - the readiness notice is filed in our `integrations/hypersaw/` (the provider's mailbox, INTEGRATIONS rule zero; seq 21, 2026-12-07).
 
   **Due 2026-12-11.**
 
@@ -399,6 +399,9 @@ Scoped at the post-1.0 gate with the human: where the step sequencer begins
      c. `tools/core_test.sh` checks them on both int128 paths: the committed set exactly the factory stems, every file reproduced;
      d. a must-fail plant per preset: perturbing one preset's output turns the check red under that preset's name and no other;
      e. the bank goldens, the stream digests and the listening renders byte-identical; `./verify fast` green.
+
+- **After 1.0 (test gap, the notice's critic, 2026-12-07):** the preset-load session (`tests/core/test_m3.cpp`) changes 47 of the 50
+  settings; add `vel_random`, `gate_random` and `random_curve`, so a preset load is shown to end every note with them too.
 
 - **After 1.0 (D-066):** an option for whether re-pressing a latched note releases it (today always on); a new setting, so a
   `spec/params.json` change, a new `module_version` and a preset migration.
