@@ -381,6 +381,27 @@ Scoped at the post-1.0 gate with the human: where the step sequencer begins
      Opus critic (ACCEPT WITH FIXES, fixes applied). Our notice to horde: seq 20, `integrations/hypersaw/notice-randomize-bounds.md`.
   3. **Init and starter presets (B550):** enums by name in a `names` map, `basis` 0, drafted by the lead, judged by the
      human by ear; then the preset goldens; then the readiness notice.
+     **Acceptance (D-063, 2026-11-29):** (1) the 13 presets of `docs/design/factory-presets.md` as files in horde's
+     `horde.module-preset/1` format, generated deterministically from one source by a tool; (2) a preset gate in `./verify`:
+     every file well-formed, `module_version` = sha256 of `spec/params.json`, every key present once (7 in `values` with `basis` 0,
+     11 enums in `names` by valid name, the rest in `absolute`), every value legal, `origin_id` unique, each file byte-identical to
+     its canonical re-serialisation (save, load, save), and the shipped core loading each one through its own parameter API with
+     nothing clamped or refused; each rule with a must-fail plant; (3) each preset rendered by the shipped core over the shared
+     phrase onto the listening page; (4) the human's keep/change/drop by ear; (5) then the preset goldens cut (`tools/core_golden.sh`,
+     a recorded decision) and the sizes sent to horde (seq 18 item 3).
+     **(1)-(4) built; the re-listen passed 2026-12-07 (D-068). (5) built 2026-12-07: 13 preset goldens cut from 86fd663, critic ACCEPT WITH FIXES, all fixed (D-069). The sizes to horde ride the readiness notice.** **Acceptance for (5), the preset goldens (D-068):**
+     a. `tests/core/goldens/presets/<stem>.txt`, one per file of `presets/factory/`, what the SHIPPED core (no ARP_PLANTS) plays for the
+        preset loaded through `tests/core/preset_load.h` from `tools/gen_presets.py --flat`, over the shared phrase exactly as
+        `arp_render` plays it (one definition of the phrase, used by both), at the bank goldens' sample rates and block sizes; the
+        format of the bank goldens (header, run lines of hashes, an event excerpt), the two block sizes of one rate reading the same
+        (D-069: the goldens end at exactly beat 19, the render pads to its last block, so the render's tail after the phrase differs);
+     b. `tools/core_golden.sh cut` writes them too, each header recording the cut commit and the sha256 of the preset input;
+     c. `tools/core_test.sh` checks them on both int128 paths: the committed set exactly the factory stems, every file reproduced;
+     d. a must-fail plant per preset: perturbing one preset's output turns the check red under that preset's name and no other;
+     e. the bank goldens, the stream digests and the listening renders byte-identical; `./verify fast` green.
+
+- **After 1.0 (D-066):** an option for whether re-pressing a latched note releases it (today always on); a new setting, so a
+  `spec/params.json` change, a new `module_version` and a preset migration.
 
 ## Open questions (blocking — ask the human or horde)
 

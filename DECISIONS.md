@@ -1604,6 +1604,28 @@ are not about flips. **Chosen, as recommended:** add a deterministic check of wh
 existing flip-path plants to fail the session through it. Criterion 4 is amended in ROADMAP. Rejected: accepting the session as an
 extra N1/G1 run (little added protection); dropping it.
 
+## D-063 — The factory presets: Init is pure defaults, one shared phrase, a preset gate (RATIFIED by poll, 2026-11-29)
+
+On the lead's draft, `docs/design/factory-presets.md` (Init plus 12 starters):
+- **Init stays pure defaults, with the arp off.** Asked whether Init should have the arp on, the human asked whether this was
+  horde's init or Arp's, and said horde's init must not default to the arp on. These are Arp's module presets, but horde's init may
+  load Arp's Init, so the lead keeps Init byte-equal to the defaults (`enabled` off) to honour that either way. The starters turn it on.
+- **One shared phrase** on the listening page (as recommended), so the presets compare.
+- **A preset gate in `./verify`** (a protected change, approved as recommended): the rules in ROADMAP's acceptance for the presets.
+
+## D-064 — Three preset fixes before the listening, on a critic's review (RATIFIED by poll, 2026-11-29)
+
+A critic of the built presets (ACCEPT WITH FIXES, no HIGH) found three things that would mislead the listening. Each answer as recommended:
+- **Chord Stabs uses scale degrees:** `chord_unit` degrees with shifts 2, 4 and 7 (a third, a fifth, an octave) and `quantize` scale, so
+  the stab stays in the song scale. As drafted, +4/+7/+12 semitones on all four keys of the C minor seventh clashed (E natural against
+  E flat, B natural against B flat).
+- **The shared phrase presses the chord out of order** (G3 C3 B♭3 E♭3), so `played` order is heard; pressed bottom to top, Played
+  Tresillo sounded the same as `up`. Only order-following presets change.
+- **Stride Bass uses `octave_leap`**, so every note-playing bank pattern is heard once; the draft's coverage sentence was wrong
+  (`octave_leap` unused, `accent_one` twice).
+Also recorded: the `names` map's keys are written `arp.<key>`, like the Preset's (the lead's reading of seq 10/14); horde confirms it,
+and horde's own byte form (key order, number format) for B550's round-trip, in the readiness notice.
+
 ## D-065 — The core reads and writes the user pattern's text (RATIFIED by poll, 2026-11-29)
 
 A player's own step pattern is saved inside horde presets as `arp-user-pattern/1` text, embedded by value (D-034, Q-H6). horde's
@@ -1613,6 +1635,16 @@ reader and a writer in the core, public (an interface addition), off the audio t
 matching the lab's export. Rejected: asking horde to parse it (two implementations of one format, against horde's "never parses it");
 deferring user patterns in presets past 1.0.
 
+## D-066 — The listening sign-off: Stride Bass back to accent_one, octave_leap to Climb; the latch toggle after 1.0 (RATIFIED by poll, 2026-11-29)
+
+The human heard all 32 renders of the shipped core (the 19 feature scenarios and the 13 presets): 27 "sounds right", 4 "not sure",
+1 "something's off" (`traces/2026-11-29-listening-signoff.md`). Each answer as recommended:
+- **Stride Bass returns to `accent_one`;** with `octave_leap` every other chord fell an octave below the bass (E♭2 G2 B♭2 under C3).
+  **Two-Octave Climb takes `octave_leap`,** where one line leaps by octaves, so every note-playing bank pattern is still heard once.
+  Amends D-064's third point.
+- **Re-pressing a latched note to release it becomes optional after 1.0,** not in it: a new setting changes `spec/params.json` and so
+  the `module_version` every horde preset carries, twelve days before the cutoff. A post-1.0 item.
+
 ## D-067 — The lab's pattern reader is brought to SPEC §4.6 (RATIFIED by poll, 2026-11-29)
 
 A critic of D-065's reader (ACCEPT WITH FIXES, no HIGH) found the lab's CORE reading hand-edited pattern text more loosely than SPEC
@@ -1621,3 +1653,23 @@ A critic of D-065's reader (ACCEPT WITH FIXES, no HIGH) found the lab's CORE rea
 strict as SPEC and the core before 1.0 (CLAUDE.md §Domain: the lab's core keeps matching the spec), so any file reads the same in
 both. Rejected: a recorded permanent difference. Also: criterion 3's wording amended to match the rule (malformed text refused;
 well-formed wrong-typed or out-of-range fields read by default-or-clamp).
+
+## D-068 — The re-listen passed; the preset goldens are pinned like the bank's (RATIFIED by poll, 2026-12-07)
+
+The human re-heard the two presets D-066 changed (Two-Octave Climb on `octave_leap`, Stride Bass on `accent_one`) and marked both
+"sounds right" (2 of 2; `traces/2026-11-29-listening-signoff.md`), so all 13 factory presets are kept. `tools/core_golden.sh` cuts only
+the bank-pattern goldens, so cutting the preset goldens needs a generator, a check in `tools/core_test.sh` (a gate `./verify` runs) and
+new files under the protected `tests/core/goldens/`: the human approved all three. **Chosen, as recommended:** pin each preset as the
+bank patterns are pinned (D-046): one file per preset, the preset loaded from its file through the core's own parameter API (the loader
+the preset gate uses) and played over the shared phrase the human heard, at the bank goldens' sample rates and block sizes, on both
+int128 paths, with a must-fail plant per preset. Rejected: one run per preset (misses a rate- or block-specific fault); no preset goldens
+(nothing would catch a core change that moves a preset's sound through a combination of settings).
+
+## D-069 — The preset goldens end at beat 19; Weave's render tail is padding (RATIFIED by poll, 2026-12-07)
+
+A critic of D-068's preset goldens (ACCEPT WITH FIXES, no HIGH) found criterion (a)'s "exactly as `arp_render` plays it" not literally
+true: the renderer pads its run to whole 256-sample blocks (`tests/core/render.cpp`, `nBlocks`), the goldens stop at exactly 19 beats in
+samples. Inside the phrase every event agrees; after it, Legato Weave's render (latch `replace`, 1/8) plays one more step on beat 19
+(a 2.8 ms G3 at 44.1 kHz, ended by the reset), and in every preset the render's reset terminals land up to 255 samples later. No fix
+keeps the renders byte-identical at every rate. **Chosen, as recommended:** the goldens pin the phrase to beat 19; the render's tail is
+a padding artefact, stated in the trace, the goldens' header and ROADMAP; the renders stay as heard. Rejected: trimming all 13 renders.

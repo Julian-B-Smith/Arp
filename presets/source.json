@@ -1,0 +1,19 @@
+{
+  "format": "arp-factory-presets-source/1",
+  "note": "The ONE source of the factory presets (docs/design/factory-presets.md, D-051, D-063). Per preset: id (file name and origin_id arp.factory.<id>), name, and ONLY the keys that differ from spec/params.json's defaults (bools true/false, enums by name, ints as ints). tools/gen_presets.py fills every other key and writes presets/factory/<id>.json; never edit those files by hand.",
+  "presets": [
+    {"id": "init", "name": "Init", "set": {}},
+    {"id": "climb", "name": "Two-Octave Climb", "set": {"enabled": true, "steps": 1, "pattern": "octave_leap"}},
+    {"id": "gallop", "name": "Bounce Gallop", "set": {"enabled": true, "order": "bounce", "pattern": "gallop", "gate": 70}},
+    {"id": "offbeat", "name": "Offbeat Pluck", "set": {"enabled": true, "pattern": "offbeat", "gate": 35}},
+    {"id": "tresillo", "name": "Played Tresillo", "set": {"enabled": true, "order": "played", "pattern": "three_three_two", "gate": 60}},
+    {"id": "shuffle", "name": "Swung Shuffle", "set": {"enabled": true, "order": "shuffle", "swing": 600, "vel_random": 25, "gate": 55}},
+    {"id": "weave", "name": "Legato Weave", "set": {"enabled": true, "order": "converge", "pattern": "tied_legato", "rate": "1/8", "gate": 110, "latch": "replace"}},
+    {"id": "walk", "name": "Rolling Walk", "set": {"enabled": true, "order": "chord_walk", "pattern": "roll_end", "gate": 70}},
+    {"id": "sparkle", "name": "Sparse Sparkle", "set": {"enabled": true, "order": "random", "pattern": "sparse_chance", "rate": "1/32", "steps": 2, "vel_random": 40, "gate": 50}},
+    {"id": "pairs", "name": "Scale Pairs", "set": {"enabled": true, "order": "pairs", "rate": "1/8T", "quantize": "scale", "steps": 2, "step_size": 2, "step_unit": "degrees"}},
+    {"id": "stride", "name": "Stride Bass", "set": {"enabled": true, "order": "stride", "pattern": "accent_one", "rate": "1/8", "gate": 60, "repeats": 4}},
+    {"id": "stabs", "name": "Chord Stabs", "set": {"enabled": true, "chord_enabled": true, "chord_unit": "degrees", "chord_shift1": 2, "chord_shift2": 4, "chord_on3": true, "chord_shift3": 7, "quantize": "scale", "order": "chord", "pattern": "accent_one", "rate": "1/8", "gate": 40}},
+    {"id": "pedal", "name": "Pedal Bar", "set": {"enabled": true, "order": "pedal_low", "pattern": "bar_trigger"}}
+  ]
+}
