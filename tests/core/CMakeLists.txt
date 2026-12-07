@@ -7,7 +7,7 @@
 #   arp_shipped_smoke   links the shipped `arp_core` (NO ARP_PLANTS) and runs a short session
 # The plant-enabled binaries compile core.cpp themselves, with ARP_PLANTS, so the shipped
 # library target never contains a fault switch.
-set(ARP_TEST_SOURCES test_core.cpp test_m1b.cpp test_m2a.cpp test_m2b.cpp test_m3.cpp test_random.cpp test_randomize.cpp test_evict.cpp test_input.cpp digest_corpus.cpp test_digest.cpp test_int128.cpp alloc_hook.cpp)
+set(ARP_TEST_SOURCES test_core.cpp test_m1b.cpp test_m2a.cpp test_m2b.cpp test_m3.cpp test_random.cpp test_randomize.cpp test_user_pattern_text.cpp test_evict.cpp test_input.cpp digest_corpus.cpp test_digest.cpp test_int128.cpp alloc_hook.cpp)
 if(ARP_BLEND)
   list(APPEND ARP_TEST_SOURCES test_blend.cpp)   # the flag-on suite (design morph-blend.md, D-056); flag off, the file is not even compiled
 endif()
@@ -34,16 +34,18 @@ target_compile_options(arp_core_plants_soft PRIVATE ${ARP_WARN})
 # The committed stream digest (test_digest.cpp): the suite's output, hashed, from the pre-optimisation core (D-030).
 set(ARP_DIGEST_FILE ${CMAKE_CURRENT_SOURCE_DIR}/stream_digest.txt)
 set(ARP_RANDOM_DIGEST_FILE ${CMAKE_CURRENT_SOURCE_DIR}/stream_digest_random.txt)   # D-036: the randomness suite's own digest (test_random.cpp)
+set(ARP_USER_PATTERN_KNOWN ${CMAKE_CURRENT_SOURCE_DIR}/user_pattern_known.txt)   # D-065: what the lab says of each pattern text (tools/user_pattern_known.mjs); test_user_pattern_text.cpp reproduces it
+set(ARP_LAB_PATTERNS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../lab/patterns)
 set(ARP_RANDOMIZE_DIGEST_FILE ${CMAKE_CURRENT_SOURCE_DIR}/randomize_digest.txt)   # SPEC 15 RZ1: the randomize digest (test_randomize.cpp), identical on every platform
 add_executable(arp_tests ${ARP_TEST_SOURCES} $<TARGET_OBJECTS:arp_core_plants>)
 target_include_directories(arp_tests PRIVATE ${ARP_CORE_DIR}/include)
-target_compile_definitions(arp_tests PRIVATE ARP_PLANTS ${ARP_BLEND_DEF} ARP_DIGEST_FILE="${ARP_DIGEST_FILE}" ARP_RANDOM_DIGEST_FILE="${ARP_RANDOM_DIGEST_FILE}" ARP_RANDOMIZE_DIGEST_FILE="${ARP_RANDOMIZE_DIGEST_FILE}")
+target_compile_definitions(arp_tests PRIVATE ARP_PLANTS ${ARP_BLEND_DEF} ARP_DIGEST_FILE="${ARP_DIGEST_FILE}" ARP_RANDOM_DIGEST_FILE="${ARP_RANDOM_DIGEST_FILE}" ARP_RANDOMIZE_DIGEST_FILE="${ARP_RANDOMIZE_DIGEST_FILE}" ARP_USER_PATTERN_KNOWN="${ARP_USER_PATTERN_KNOWN}" ARP_LAB_PATTERNS_DIR="${ARP_LAB_PATTERNS_DIR}")
 target_compile_options(arp_tests PRIVATE ${ARP_WARN})
 target_link_libraries(arp_tests PRIVATE Threads::Threads)
 
 add_executable(arp_tests_fallback ${ARP_TEST_SOURCES} $<TARGET_OBJECTS:arp_core_plants_soft>)
 target_include_directories(arp_tests_fallback PRIVATE ${ARP_CORE_DIR}/include)
-target_compile_definitions(arp_tests_fallback PRIVATE ARP_PLANTS ARP_FORCE_INT128_FALLBACK ${ARP_BLEND_DEF} ARP_DIGEST_FILE="${ARP_DIGEST_FILE}" ARP_RANDOM_DIGEST_FILE="${ARP_RANDOM_DIGEST_FILE}" ARP_RANDOMIZE_DIGEST_FILE="${ARP_RANDOMIZE_DIGEST_FILE}")
+target_compile_definitions(arp_tests_fallback PRIVATE ARP_PLANTS ARP_FORCE_INT128_FALLBACK ${ARP_BLEND_DEF} ARP_DIGEST_FILE="${ARP_DIGEST_FILE}" ARP_RANDOM_DIGEST_FILE="${ARP_RANDOM_DIGEST_FILE}" ARP_RANDOMIZE_DIGEST_FILE="${ARP_RANDOMIZE_DIGEST_FILE}" ARP_USER_PATTERN_KNOWN="${ARP_USER_PATTERN_KNOWN}" ARP_LAB_PATTERNS_DIR="${ARP_LAB_PATTERNS_DIR}")
 target_compile_options(arp_tests_fallback PRIVATE ${ARP_WARN})
 target_link_libraries(arp_tests_fallback PRIVATE Threads::Threads)
 

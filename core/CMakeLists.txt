@@ -1,7 +1,7 @@
 # Arp core - the note processor (SPEC.md). Self-contained and framework-free: C++20, standard
 # library only, no dependency, buildable without horde (D-015: horde copies core/include + core/src
 # in at our V1 and records our commit; or add_subdirectory()s this directory, which then builds only
-# the library). The shippable files are exactly: include/arp/*.h and src/core.cpp.
+# the library). The shippable files are exactly: include/arp/*.h and src/*.cpp (docs/horde-copy-in.md lists them).
 #
 # Configure on this Mac with the Command Line Tools only:
 #   cmake -S <repo>/core -B <repo>/build/core -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release
@@ -37,7 +37,7 @@ else()
 endif()
 
 set(ARP_CORE_DIR ${CMAKE_CURRENT_SOURCE_DIR})
-set(ARP_CORE_SOURCES ${ARP_CORE_DIR}/src/core.cpp ${ARP_CORE_DIR}/src/randomize.cpp)
+set(ARP_CORE_SOURCES ${ARP_CORE_DIR}/src/core.cpp ${ARP_CORE_DIR}/src/randomize.cpp ${ARP_CORE_DIR}/src/user_pattern_text.cpp)
 
 # The SHIPPED library: no ARP_PLANTS, so none of the test-only fault switches exist in it.
 add_library(arp_core STATIC ${ARP_CORE_SOURCES})

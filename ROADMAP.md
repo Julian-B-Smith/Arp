@@ -331,6 +331,24 @@ Scoped at the post-1.0 gate with the human: where the step sequencer begins
   the 112-key chord, plus a tie-heavy variant on the 112-key load. Capture, `/2`, the SPEC amendment and the lab follow 1.0.
   **7 stays in 1.0, after the bounds** (D-061: SPEC §9's flip groups ship without the blend). **Order now:** bounds (started), criterion 7's session, presets,
   then the readiness notice. horde's seq 18 (4,096 B per corner) answered in our seq 19 with today's `/1` figure.
+  **Acceptance for the staggered-flip session (criterion 7, D-061; flag off, 1.0 behaviour):**
+  1. a session in the core suite built from two to four full settings "corners" that differ in every §9 group, where each of the
+     four groups (scale; transposition; the chord stage with `arp_enabled`; rate) flips as a whole to another corner's values, each
+     group at its own staggered sample positions, several times, never aligned with each other or with block boundaries, and
+     `pattern` plus at least one other ungrouped discrete key flipping on their own; held chords, re-strikes, latch and the pedal
+     in play, so notes are sounding across every kind of flip, `arp_enabled` off and back on included;
+  2. N1 holds over it (one terminal per note, with host ids and with id-less refs); G1 holds over it (absolute samples identical at
+     block sizes 4096/512/64/7/1, each flip delivered at the same absolute sample at every block size);
+  3. coverage counters printed and checked above zero: flips per group, notes sounding at a flip, notes ended by a flip;
+  4. **(amended, D-062)** a check of what each flip may do to sounding notes (no chord-stream note cut and re-struck at a flip; an
+     arp-stream note ended at a flip only if it was due, or at `arp_enabled` off or a sync/time switch), and the core's existing
+     flip-path plants (`arpToggleEndsChord`, `chordRestartAll`, `morphSwitchCuts` at least) failing the session through it, plus the
+     existing N1 and G1 plants firing on it. (Was: a new plant only this session catches. A critic showed none exists: the harness
+     cuts a block at every flip, so N1 and G1 cannot see flip timing or values.)
+  5. the core's output unchanged: the flag-off digests and goldens do not move, and no core change bar a plant hook.
+  **Built 2026-11-29** (`2c6db5c`, then `04be299` and `0d44a61` on two critic rounds, ACCEPT WITH FIXES, no HIGH; D-062): F1 with
+  the flip check (A1, A2, C1-C4), each rule and the block-start check with a must-fail control; four core flip-path plants fail F1
+  through it; the other four are caught by `test_m1b.cpp` / `test_m2b.cpp`. Traces: `traces/2026-11-29-flip-groups-*.md`.
   **Acceptance for the CPU step:**
   1. the core's blend behind a compile-time flag that defaults off, holding every part that costs real-time CPU or memory: the set input,
      the operator, the race, look-ahead over the draw, the hold, repeats and the corner slots. Capture and the `/2` text are off the
@@ -342,11 +360,25 @@ Scoped at the post-1.0 gate with the human: where the step sequencer begins
   5. the method of D-041 and L0004: the alternated A/B's ratio, plus absolute figures from an idle machine, on both int128 paths;
   6. **the verdict:** absolute x4 at or under 2 %, reported with the peak, and the memory above 95 KiB, to the human and horde;
   7. one N1/G1 session with staggered per-group flips, so the rule SPEC §9 now states is exercised.
+- **The user pattern's text in the core (D-065, 2026-11-29; 1.0).** horde stores a player's own pattern as `arp-user-pattern/1` text
+  inside Arp's module preset and never parses it; the core had no reader or writer. **Acceptance:**
+  1. a reader (text -> `UserPattern`, or a refusal with its reason) and a writer (`UserPattern` -> text) in the core, public, off the
+     audio thread, standard library only, following SPEC §4.6's format rules exactly (unknown fields ignored, any other `format`
+     refused, padded or truncated to `length` clamped 1-16, every field validated by `setUserPattern`'s rules, the `pick` encoding);
+  2. the writer's canonical form equals the lab's export for the same pattern, so a file saved by either loads in both;
+  3. known answers: every file in `lab/patterns/` read identically by the C++ reader and the lab's; write, read, write byte-identical;
+     malformed text (truncated or invalid JSON, over the size or depth caps, invalid UTF-8) refused with a reason, and well-formed
+     hostile text (wrong types, huge numbers, long strings) read by SPEC §4.6's default-or-clamp rule, never a crash; each rule with a
+     must-fail plant (wording amended by D-067);
+  4. the new files in the copy-in list and its hashes; flag-off digests and goldens unchanged.
+
 - **horde's seq 14 (D-051, 2026-11-02), the work it opens, in this order:**
   1. **The blend's design** (above) settled, so we know whether a new setting would force the presets to be redone.
      Done: horde keeps `discrete`, so the presets wait on nothing but this order (D-055).
   2. **Optional per-key randomize bounds** (approved; alongside): numeric keys, clamped to the legal range, byte-identical
      with none given; SPEC §15 amended and re-pinned, with a plant.
+     **Built 2026-11-29** (`f58d8c5`, the critic's fixes `5810212`): RZ17-RZ27 with plants, SPEC §15.10, the lab port; reviewed by an
+     Opus critic (ACCEPT WITH FIXES, fixes applied). Our notice to horde: seq 20, `integrations/hypersaw/notice-randomize-bounds.md`.
   3. **Init and starter presets (B550):** enums by name in a `names` map, `basis` 0, drafted by the lead, judged by the
      human by ear; then the preset goldens; then the readiness notice.
      **Acceptance (D-063, 2026-11-29):** (1) the 13 presets of `docs/design/factory-presets.md` as files in horde's

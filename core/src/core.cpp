@@ -117,30 +117,6 @@ std::int64_t degreeMove(std::int64_t key, std::int64_t n, std::int32_t root, std
   return key;
 }
 
-std::int32_t normPick(std::int32_t v) { return v >= kPickOrder && v <= kPickChord ? v : kPickOrder; }
-
-// SPEC 4.6: numeric fields clamp to their ranges, an invalid pick or unit becomes its default.
-UserPattern validated(const UserPattern& in) {
-  UserPattern v;
-  v.length = static_cast<std::int32_t>(clampi(in.length, 1, kMaxUserSteps));
-  v.stepSize = static_cast<std::int32_t>(clampi(in.stepSize, -48, 48));
-  v.stepUnit = static_cast<std::uint8_t>(in.stepUnit) <= 1 ? in.stepUnit : StepUnit::Semitones;
-  for (int i = 0; i < v.length; ++i) {   // steps past `length` stay default, so equal patterns compare equal
-    const PatternStep& a = in.steps[i];
-    PatternStep& d = v.steps[i];
-    d.on = a.on;
-    d.tie = a.tie;
-    d.vel = static_cast<std::int32_t>(clampi(a.vel, 0, 200));
-    d.gate = static_cast<std::int32_t>(clampi(a.gate, 1, 200));
-    d.step = static_cast<std::int32_t>(clampi(a.step, -8, 8));
-    d.prob = static_cast<std::int32_t>(clampi(a.prob, 0, 100));
-    d.ratchet = static_cast<std::int32_t>(clampi(a.ratchet, 1, 4));
-    d.trig = static_cast<std::int32_t>(clampi(a.trig, 0, 8));
-    d.pick = normPick(a.pick);
-  }
-  return v;
-}
-
 #if ARP_BLEND
 // A validated user pattern as an inline layer with `share`, packed. Off the audio thread (setUserPattern / setCornerPattern, the constructor).
 StoredLayer inlineLayer(const UserPattern& v, std::int32_t share) {
@@ -162,7 +138,7 @@ CornerSet cornersOf(const UserPattern& v) {
   }
   return c;
 }
-CornerSet defaultCorners() { return cornersOf(validated(UserPattern{})); }
+CornerSet defaultCorners() { return cornersOf(validatedUserPattern(UserPattern{})); }
 #endif
 
 // SPEC 1.1 order at one offset: offs, Panic, ons, triggers, pass-through.
@@ -390,7 +366,7 @@ std::size_t Core::heldKeyCount() const {
 // private slot, then ONE atomic exchange hands it over as the fresh slot and returns the slot to write next. No lock,
 // nothing tears, a later call simply replaces an unconsumed earlier one. The audio thread never sees a slot being written.
 void Core::setUserPattern(const UserPattern& p) {
-  const UserPattern v = validated(p);
+  const UserPattern v = validatedUserPattern(p);
 #ifdef ARP_PLANTS
   if (plants.userFirstWins && (mid_.load(std::memory_order_acquire) & kFresh)) return;   // plant: a write is dropped while an earlier one is unconsumed
 #endif
@@ -441,14 +417,14 @@ void Core::setCornerPattern(int corner, std::span<const CornerLayer> layers) {
       l = StoredLayer{};
       l.bank = static_cast<std::int8_t>(in.pattern);   // the bank is indexed by the enum (static_assert at the top of this file)
     } else {
-      l = inlineLayer(validated(in.user), 0);
+      l = inlineLayer(validatedUserPattern(in.user), 0);
     }
     prod[fresh.n] = in.share;
     total += in.share;
     ++fresh.n;
   }
   if (fresh.n == 0) {
-    c = cornersOf(validated(UserPattern{})).corner[0];
+    c = cornersOf(validatedUserPattern(UserPattern{})).corner[0];
   } else {
     std::int32_t share[kMaxCornerLayers];
     roundShares(prod, fresh.n, total, share);   // rescaled to sum to exactly 1,000,000 (a no-op for shares that already do)

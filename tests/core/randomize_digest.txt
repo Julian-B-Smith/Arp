@@ -1,3 +1,5 @@
 # RZ1 (SPEC 15): the FNV-64 digest of 10,000 randomize calls (tests/core/test_randomize.cpp digestOf). Identical on every platform.
 # Regenerate only for a change meant to move randomize output (a spec change).
 25191d797ed8cd4e
+# RZ27 (SPEC 15.1): the same digest over 10,000 calls WITH random per-key bounds (digestOfBounds). Identical on every platform.
+bounds e195c53208231eb1

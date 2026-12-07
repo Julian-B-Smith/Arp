@@ -2342,10 +2342,10 @@ function draw(seed, x, lane, epoch) {
 // ---- step `pick` (SPEC 4.3) and the user pattern's shape (SPEC 4.6) ----
 const USER_MAX = 16;
 // `pick` is "order" | 1..8 (a number) | "low" | "high" | "chord"; anything else is "order" (SPEC 4.6: unknown pick -> order).
+// Strict like the core (D-067): a number 1..8 or one of the four names; the STRING "3" is not a pick, so it reads as order.
 function normPick(v) {
   if (v === "order" || v === "low" || v === "high" || v === "chord") return v;
-  const x = typeof v === "number" || (typeof v === "string" && /^[1-8]$/.test(v)) ? Number(v) : NaN;
-  return Number.isInteger(x) && x >= 1 && x <= 8 ? x : "order";
+  return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 8 ? v : "order";
 }
 
 // ---- order styles (SPEC 4.2) ----
@@ -2466,14 +2466,16 @@ class ArpCore {
   // Fills `slot` in place from `p` and returns a trimmed plain copy of what was stored.
   _userFill(slot, p) {
     const src = (p && p.steps) || [], d = this.stepDefaults, pd = this.bank.pattern_defaults || ARP_BANK.pattern_defaults;
-    const num = (v, lo, hi, dflt) => { if (v === undefined || v === null) return dflt; const x = Math.round(Number(v)); return Number.isFinite(x) ? clamp(x, lo, hi) : dflt; };
+    // D-067: JSON numbers only (a string, array, boolean or null is the field's default), rounded half up and clamped; booleans likewise.
+    const num = (v, lo, hi, dflt) => { if (typeof v !== "number") return dflt; const x = Math.round(v); return Number.isFinite(x) ? clamp(x, lo, hi) : dflt; };
+    const bool = (v, dflt) => typeof v === "boolean" ? v : dflt;
     slot.n = num(p && p.length !== undefined ? p.length : src.length, 1, USER_MAX, 1);
     slot.step_size = num(p && p.step_size, -48, 48, pd.step_size);                                  // SPEC 4.6: pattern-level step size and unit
     slot.step_unit = p && (p.step_unit === "semitones" || p.step_unit === "degrees") ? p.step_unit : pd.step_unit;
     for (let i = 0; i < USER_MAX; i++) {
       const t = slot.steps[i], r = i < slot.n && src[i] ? src[i] : {};
-      t.on = r.on === undefined ? d.on : !!r.on;
-      t.tie = r.tie === undefined ? d.tie : !!r.tie;
+      t.on = bool(r.on, d.on);
+      t.tie = bool(r.tie, d.tie);
       t.vel = num(r.vel, 0, 200, d.vel);
       t.gate = num(r.gate, 1, 200, d.gate);
       t.step = num(r.step, -8, 8, d.step);
@@ -3444,10 +3446,27 @@ function rzCands() {
   const v = [];
   return { v, add(x) { if (!v.includes(x)) { v.push(x); v.sort((a, b) => a - b); } }, has: x => v.includes(x) };
 }
-// A bell over every integer lo..hi (the ladder), the band widened to include home.
-function rzBellRange(c, p, lo, hi, band, homeV) {
-  const h = clamp(homeV, lo, hi), cs = rzCands();
-  for (let v = band[0]; v <= band[1]; v++) cs.add(v - lo);
+// Optional per-key bounds (SPEC 15.1, D-057..D-059): c.bounds[ParamId] is null or { lo, hi } (raw). A set bound replaces the key's band,
+// each end clamped into the cap (repeats' floor is 1: 0 means "never stops"), then a reversed pair swapped. `set` stays apart: an unset
+// bound is NOT a bound equal to the band. Only the nine keys with a band are asked.
+function rzEff(c, k) {
+  const band = RZ_BAND(k), i = rzId[k], bd = c.bounds[i];
+  if (!bd) return { lo: band[0], hi: band[1], set: false };
+  const capLo = k === "repeats" ? 1 : rzMin[i], capHi = rzMax[i];
+  let lo = clamp(bd.lo, capLo, capHi), hi = clamp(bd.hi, capLo, capHi);
+  if (lo > hi) [lo, hi] = [hi, lo];
+  return { lo, hi, set: true };
+}
+// What a size can serve (design randomize-bounds section 4): the largest count some lit size of EVERY unit's table fits within the span.
+const rzFit = (tab, span) => { let best = 0; for (let v = 1; v <= rzMax[rzId.steps]; v++) if (tab.some(([s, w]) => w > 0 && Math.abs(v * s) <= span)) best = v; return best; };
+const RZ_MAXFIT = Math.min(rzFit(RZ_STEP_TAB[0], ARP_RANDOMIZE.span_bound.semitones), rzFit(RZ_STEP_TAB[1], ARP_RANDOMIZE.span_bound.degrees));
+// The highest count a NEW draw may land on with step_size unlocked; E: above it a count is the player's own shape (3 with no bound).
+const rzStepsDrawTop = c => { const e = rzEff(c, "steps"); return e.set ? Math.min(e.hi, RZ_MAXFIT) : e.hi; };
+const rzOwnAbove = c => Math.max(RZ_BAND("steps")[1], rzStepsDrawTop(c));
+// A bell over every integer lo..hi (the ladder), the key's effective range (bound, else band) widened to include home.
+function rzBellRange(c, p, lo, hi, homeV) {
+  const e = rzEff(c, rzNames[p]), h = clamp(homeV, lo, hi), cs = rzCands();
+  for (let v = e.lo; v <= e.hi; v++) cs.add(v - lo);
   cs.add(h - lo);
   return lo + rzBell(c, RZ_KEY[p], cs.v, h - lo, hi - lo + 1, false);
 }
@@ -3481,12 +3500,13 @@ function rzRestartKey(c, arp) {
   if (!arp || c.cur[rzId.rate_mode] !== RZ_SYNC || c.locks[rzId.restart] || !rzConsidered(c, RZ_KEY[rzId.restart])) return;
   c.out[rzId.restart] = rzUnordered(c, RZ_KEY[rzId.restart], RZ_T_RESTART, c.home[rzId.restart]);
 }
-// Repeats' admitted set (SPEC 15.7): cur; every count above it up to 8; home if home is 0 (forever) or above cur.
+// Repeats' admitted set (SPEC 15.7): cur; every count above it from the bound's low end (floor 1) to its top (the band's 1..8 with none);
+// home if home is 0 (forever) or above cur. With a bound set, a must-change move (withCur false) never goes to home.
 function rzRepeatsAdmitted(c, cs, withCur) {
-  const cr = c.cur[rzId.repeats], hr = c.home[rzId.repeats], top = RZ_BAND("repeats")[1];
+  const cr = c.cur[rzId.repeats], hr = c.home[rzId.repeats], e = rzEff(c, "repeats");
   if (withCur) cs.add(cr);
-  for (let v = cr + 1; v <= top; v++) cs.add(v);
-  if (hr === 0 || hr > cr) cs.add(hr);
+  for (let v = Math.max(cr + 1, e.lo); v <= e.hi; v++) cs.add(v);
+  if ((hr === 0 || hr > cr) && (withCur || !e.set)) cs.add(hr);
 }
 function rzRepeatsKey(c, arp) {
   if (!arp || c.cur[rzId.repeats] === 0 || c.locks[rzId.repeats] || !rzConsidered(c, RZ_KEY[rzId.repeats])) return;
@@ -3515,17 +3535,27 @@ function rzScaleGroup(c, arp) {
   for (let i = 0; i < 12; i++) cs.add(i);
   c.out[rzId.scale_root] = RZ_FIFTHS[rzBell(c, RZ_KEY[rzId.scale_root], cs.v, rzFifthsPos(c.home[rzId.scale_root]), 12, true)];
 }
-// Steps' admitted set (SPEC 15.6): 0..3 and home; with step_size locked, only values inside the span bound (in cur's unit, which the lock pins), plus cur.steps.
+// Steps' admitted set (SPEC 15.6): the counts over the bound (the band 0..3 with none) and home. With step_size unlocked a count is admitted up
+// to min(bound top, maxFit); with it locked, only counts whose span with cur.step_size (in cur's unit, which the lock pins) is within the span
+// bound, so a small locked size reaches the bound's top; cur.steps too. Home by the same span test.
 function rzStepsAdmitted(c, cs) {
-  const sizeLocked = !!c.locks[rzId.step_size], hs = c.home[rzId.steps], cs0 = c.cur[rzId.steps], band = RZ_BAND("steps");
+  const sizeLocked = !!c.locks[rzId.step_size], hs = c.home[rzId.steps], cs0 = c.cur[rzId.steps], e = rzEff(c, "steps");
   const ok = v => !sizeLocked || Math.abs(v * c.cur[rzId.step_size]) <= rzSpan(c.cur[rzId.step_unit]) || v === cs0;
-  for (let v = band[0]; v <= band[1]; v++) if (ok(v)) cs.add(v);
+  const top = sizeLocked ? e.hi : rzStepsDrawTop(c);
+  for (let v = e.lo; v <= top; v++) if (ok(v)) cs.add(v);
   if (ok(hs)) cs.add(hs);
   if (sizeLocked) cs.add(cs0);
 }
+// Must change's steps moves (SPEC 15.8): admitted counts inside the bound that are not the player's own shape (above E); with step_size locked
+// nothing is an own shape.
+function rzStepsMoves(c, cs) {
+  const all = rzCands(), e = rzEff(c, "steps"), sizeLocked = !!c.locks[rzId.step_size], own = rzOwnAbove(c);
+  rzStepsAdmitted(c, all);
+  for (const v of all.v) if (v >= e.lo && v <= e.hi && (sizeLocked || v <= own)) cs.add(v);
+}
 // The size table's weights for `steps` passes in `unit`: zero past the span bound (a steps above 3 brings its own shape: not filtered), and for `exclude` when given.
-function rzSizeWeights(unit, steps, exclude) {
-  const filter = steps <= RZ_BAND("steps")[1];
+function rzSizeWeights(c, unit, steps, exclude) {
+  const filter = steps <= rzOwnAbove(c);
   return rzStepTab(unit).map(([v, w]) => (filter && Math.abs(steps * v) > rzSpan(unit)) || v === exclude ? 0 : w);
 }
 function rzTranspositionGroup(c, arp) {
@@ -3542,8 +3572,8 @@ function rzTranspositionGroup(c, arp) {
   }
   c.out[rzId.steps] = steps;
   if (steps <= 0) return;   // no passes: the unit and size keep cur (a flip would only wait, unheard, in the new unit)
-  if (steps > RZ_BAND("steps")[1]) {
-    // A steps above 3 is home's or cur's own value, kept beyond the band: it brings its own shape (SPEC 15.6). Nothing new is drawn for
+  if (steps > rzOwnAbove(c)) {
+    // A steps above E (3 with no bound) is home's or cur's own value, kept beyond the band: it brings its own shape (SPEC 15.6). Nothing new is drawn for
     // its unit or size; they come from the same source as the steps, locks aside.
     const fromHome = steps === c.home[rzId.steps];
     if (!uL && !zL) c.out[rzId.step_unit] = fromHome ? c.home[rzId.step_unit] : c.cur[rzId.step_unit];
@@ -3557,9 +3587,9 @@ function rzTranspositionGroup(c, arp) {
   }
   c.out[rzId.step_unit] = unit;
   if (zL) return;
-  const w = rzSizeWeights(unit, steps, null), tab = rzStepTab(unit);
+  const w = rzSizeWeights(c, unit, steps, null), tab = rzStepTab(unit);
   const flipped = unit !== c.home[rzId.step_unit];
-  const homeOk = !flipped && (steps > RZ_BAND("steps")[1] || Math.abs(steps * c.home[rzId.step_size]) <= rzSpan(unit));
+  const homeOk = !flipped && (steps > rzOwnAbove(c) || Math.abs(steps * c.home[rzId.step_size]) <= rzSpan(unit));
   let size = c.home[rzId.step_size];
   if (c.chaos > 0 && (flipped || !homeOk)) {   // forced (no keep test)
     const i = rzPickTaste(c, RZ_KEY[rzId.step_size], RZ_PICK, w);
@@ -3638,12 +3668,12 @@ function rzNearestRung(v) {
 }
 function rzValues(c) {
   const arp = rzArpLive(c), ref = c.cur, L = c.locks;   // liveness reads cur (SPEC 15.3)
-  const draw1 = (k, lo, hi) => { c.out[rzId[k]] = rzBellRange(c, rzId[k], lo, hi, RZ_BAND(k), c.home[rzId[k]]); };
+  const draw1 = (k, lo, hi) => { c.out[rzId[k]] = rzBellRange(c, rzId[k], lo, hi, c.home[rzId[k]]); };
   if (arp && !L[rzId.gate] && rzConsidered(c, RZ_KEY[rzId.gate])) draw1("gate", 1, 200);
   if (arp && !L[rzId.swing] && rzConsidered(c, RZ_KEY[rzId.swing])) draw1("swing", 500, 750);
   if (arp && ref[rzId.rate_mode] !== RZ_SYNC && !L[rzId.step_time_us] && rzConsidered(c, RZ_KEY[rzId.step_time_us])) {
-    const band = RZ_BAND("step_time_us"), hv = clamp(c.home[rzId.step_time_us], 10000, 2000000), h = rzNearestRung(hv), cs = rzCands();
-    RZ_LADDER.forEach((v, i) => { if (v >= band[0] && v <= band[1]) cs.add(i); });
+    const band = rzEff(c, "step_time_us"), hv = clamp(c.home[rzId.step_time_us], 10000, 2000000), h = rzNearestRung(hv), cs = rzCands();
+    RZ_LADDER.forEach((v, i) => { if (v >= band.lo && v <= band.hi) cs.add(i); });   // a bound holding no rung leaves only home: it acts as a lock
     cs.add(h);
     const i = rzBell(c, RZ_KEY[rzId.step_time_us], cs.v, h, RZ_LADDER.length, false);
     c.out[rzId.step_time_us] = i === h ? hv : RZ_LADDER[i];
@@ -3732,26 +3762,25 @@ function rzMoveUnit(c, u, arp, apply) {
     }
     case RZU.transposition: {
       if (!arp) return false;
-      const sL = !!L[rzId.steps], uL = !!L[rzId.step_unit], zL = !!L[rzId.step_size], band = RZ_BAND("steps");
+      const sL = !!L[rzId.steps], uL = !!L[rzId.step_unit], zL = !!L[rzId.step_size];
       if (!sL) {
-        const all = rzCands(), cs = rzCands();   // a must-change move stays in the band 0..3: it never moves into a shape beyond it
-        rzStepsAdmitted(c, all);
-        for (const v of all.v) if (v <= band[1]) cs.add(v);
+        const cs = rzCands();   // a must-change move stays inside the bound and never moves into a player's-own-shape count (above E)
+        rzStepsMoves(c, cs);
         const i = rzOrderedMove(c, RZ_ID_TRANSPOSITION, cs, cur[rzId.steps], apply);   // keyed by the group, as SPEC 15.8 says
         if (i >= 0) {
           if (apply) {
             out[rzId.steps] = i;
-            if (!zL && i > 0 && i <= band[1] && Math.abs(i * cur[rzId.step_size]) > rzSpan(cur[rzId.step_unit])) {
-              const k = rzPickTaste(c, RZ_KEY[rzId.step_size], RZ_MUST, rzSizeWeights(cur[rzId.step_unit], i, null));
+            if (!zL && i > 0 && i <= rzOwnAbove(c) && Math.abs(i * cur[rzId.step_size]) > rzSpan(cur[rzId.step_unit])) {
+              const k = rzPickTaste(c, RZ_KEY[rzId.step_size], RZ_MUST, rzSizeWeights(c, cur[rzId.step_unit], i, null));
               if (k < 0) c.empty++; else out[rzId.step_size] = rzStepTab(cur[rzId.step_unit])[k][0];
             }
           }
           return true;
         }
       }
-      if (zL || cur[rzId.steps] <= 0 || cur[rzId.steps] > band[1]) return false;   // a steps above 3 is the player's own shape: its size and unit stay
+      if (zL || cur[rzId.steps] <= 0 || cur[rzId.steps] > rzOwnAbove(c)) return false;   // a steps above 3 is the player's own shape: its size and unit stay
       {
-        const w = rzSizeWeights(cur[rzId.step_unit], cur[rzId.steps], cur[rzId.step_size]);
+        const w = rzSizeWeights(c, cur[rzId.step_unit], cur[rzId.steps], cur[rzId.step_size]);
         if (w.some(x => x > 0)) {
           if (apply) out[rzId.step_size] = rzStepTab(cur[rzId.step_unit])[rzPickTaste(c, RZ_KEY[rzId.step_size], RZ_MUST, w)][0];
           return true;
@@ -3762,7 +3791,7 @@ function rzMoveUnit(c, u, arp, apply) {
       if (other === RZ_DEGREES && cur[rzId.quantize] === RZ_Q_OFF) return false;
       if (apply) {
         out[rzId.step_unit] = other;
-        const k = rzPickTaste(c, RZ_KEY[rzId.step_size], RZ_MUST, rzSizeWeights(other, cur[rzId.steps], null));
+        const k = rzPickTaste(c, RZ_KEY[rzId.step_size], RZ_MUST, rzSizeWeights(c, other, cur[rzId.steps], null));
         if (k < 0) c.empty++; else out[rzId.step_size] = rzStepTab(other)[k][0];
       }
       return true;
@@ -3833,11 +3862,11 @@ function rzMustChange(c) {
 
 // SPEC 15.1: randomize(cur, home, request) -> { settings, changed, nothingToDraw, emptyPicks }. `cur` and `home` are 50-int arrays
 // (home is raw: clamped into range here); request: { verb 0 Structure | 1 Values | 2 Both, seed, click, corner, chaos, amount (permille),
-// mustChange, locks (array by ParamId, truthy = locked) }. `changed` lists the ParamIds that differ from cur, ascending.
+// mustChange, locks (array by ParamId, truthy = locked), bounds (optional: array by ParamId of null or { lo, hi }, SPEC 15.1) }. `changed` lists the ParamIds that differ from cur, ascending.
 function arpRandomize(cur, homeIn, rq) {
   const home = homeIn.map((v, i) => clamp(v, rzMin[i], rzMax[i]));
   const chaos = Math.min(rq.chaos >>> 0, 1000), amount = Math.min(rq.amount >>> 0, 1000);
-  const mk = (from) => ({ cur: from, home, out: from.slice(), seed: rq.seed >>> 0, click: rq.click >>> 0, corner: rq.corner >>> 0, chaos, amount, locks: rq.locks, empty: 0 });
+  const mk = (from) => ({ cur: from, home, out: from.slice(), seed: rq.seed >>> 0, click: rq.click >>> 0, corner: rq.corner >>> 0, chaos, amount, locks: rq.locks, bounds: rq.bounds || [], empty: 0 });
   let mid = cur, nothingToDraw = false, emptyPicks = 0;
   if (rq.verb !== 1) {
     const c = mk(cur);
@@ -4449,9 +4478,16 @@ function arpIntsToSettings(a) {
     if (!Array.isArray(obj.steps)) throw new Error("no steps[]");
     return obj;
   }
+  // The name as the library keeps it: trimmed, cut to 60 UTF-16 units, and a cut that lands between the halves of a surrogate pair drops the
+  // orphaned high half (the core's rule; a lone surrogate has no UTF-8 form, so the core refuses it).
+  function cutName(s) {
+    let t = s.trim().slice(0, 60);
+    if (/[\ud800-\udbff]$/.test(t)) t = t.slice(0, -1);
+    return t.trimEnd();   // the cut can land just after whitespace: trim again, so cutName(cutName(x)) === cutName(x)
+  }
   function normalizePattern(obj) {
     const c = new ArpCore(); c.setUserPattern(obj); const g = c.getUserPattern();
-    const name = obj && typeof obj.name === "string" && obj.name.trim() ? obj.name.trim().slice(0, 60) : "Untitled";
+    const name = obj && typeof obj.name === "string" && cutName(obj.name) ? cutName(obj.name) : "Untitled";
     return { name, length: g.length, step_size: g.step_size, step_unit: g.step_unit, steps: g.steps };
   }
   function toFile(name) {   // compact arp-user-pattern/1: only fields that differ from step_defaults
@@ -4494,13 +4530,13 @@ function arpIntsToSettings(a) {
   function initLibrary() {
     lib.browser = readStore();
     $("libSave").addEventListener("click", () => {
-      const name = ($("libName").value || "").trim().slice(0, 60) || "My pattern", f = toFile(name);
+      const name = cutName($("libName").value || "") || "My pattern", f = toFile(name);
       const i = lib.browser.findIndex(x => x.name === name);
       if (i >= 0) lib.browser[i] = f; else lib.browser.push(f);
       status(writeStore(lib.browser) ? "Saved \"" + name + "\" in this browser." : lib.storeNote); paintLibrary();
     });
     $("libExport").addEventListener("click", () => {
-      const name = ($("libName").value || "").trim() || "My pattern", f = toFile(name);
+      const name = cutName($("libName").value || "") || "My pattern", f = toFile(name);
       try {
         const url = URL.createObjectURL(new Blob([JSON.stringify(f, null, 2)], { type: "application/json" }));
         const a = h("a", { href: url, download: name.replace(/[^a-z0-9]+/gi, "-").toLowerCase().replace(/^-|-$/g, "") + ".json" });
