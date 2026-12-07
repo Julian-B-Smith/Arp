@@ -2,7 +2,9 @@
 
 > Lead's draft, 2026-11-29; its three open questions ruled the same day (D-063). Corrected the same day: preset 12 used
 > `trigger_pulse`, which plays no notes, so it rendered silent; it now uses `bar_trigger`. D-051's process: the lead drafts a small set from the bank, the human hears each one rendered by the
-> shipped core on a listening page and keeps, changes or drops it, and then the preset goldens are cut. Nothing here is ratified.
+> shipped core on a listening page and keeps, changes or drops it, and then the preset goldens are cut.
+>
+> **Status.** Ratified: Init is pure defaults with the arp off, the one shared phrase and the preset gate (D-063); the critic's three fixes: Chord Stabs on scale degrees, the chord pressed out of order, `names` keys written `arp.<key>` (D-064); Stride Bass back on `accent_one` and Two-Octave Climb on `octave_leap` after the listening (D-066); pinning all 13 presets as goldens over the shared phrase (D-068), ending at exactly beat 19 (D-069). Everything else here is the lead's draft, not separately ratified. Last verified 2026-12-07: this status paragraph against DECISIONS.md D-063..D-069; the rest of the document was not re-read in that pass.
 
 ## The format (horde's seq 10, amended by seq 14)
 

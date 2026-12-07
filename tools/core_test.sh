@@ -161,14 +161,15 @@ golden_ids="$(python3 -c 'import json, sys; print("\n".join(p["id"] for p in jso
 preset_ids="$(cd "$repo/presets/factory" && for f in *.json; do [ -f "$f" ] && echo "${f%.json}"; done | LC_ALL=C sort)"
 python3 "$repo/tools/gen_presets.py" --flat >"$gwork/presets.flat" || { echo "FAIL  golden preset: tools/gen_presets.py --flat failed"; golden_rc=1; }
 ids_in() { (cd "$1" && for f in *.txt; do [ -f "$f" ] && echo "${f%.txt}"; done) | LC_ALL=C sort; }
-# golden_compare <committed dir> <generated dir> <ids> <tag> <noun> <source> <header regex> : 0 when the committed set is exactly <ids>, each file carries its cut
+# golden_compare <committed dir> <generated dir> <ids> <tag> <noun> <source> <header regex> <extra header regex, or empty> : 0 when the committed set is exactly <ids>, each file carries its cut
 # commit (and <header regex>), and each matches the generated file outside '#' lines; else one FAIL line per problem, naming the file under <tag>.
 golden_compare() {
-  local want="$1" got="$2" ids="$3" tag="$4" noun="$5" src="$6" hdr="$7" bad=0 id d
+  local want="$1" got="$2" ids="$3" tag="$4" noun="$5" src="$6" hdr="$7" extra="$8" bad=0 id d
   [ "$(ids_in "$got")" = "$ids" ] || { echo "FAIL  $tag: the generator wrote [$(ids_in "$got" | tr '\n' ' ')], $src has [$(echo "$ids" | tr '\n' ' ')]"; bad=1; }
   while read -r id; do
     [ -f "$want/$id.txt" ] || { echo "FAIL  $tag $id: no committed golden for this $noun"; bad=1; continue; }
-    grep -qE "$hdr" "$want/$id.txt" || { echo "FAIL  $tag $id: the header does not record the commit it was cut from"; bad=1; }
+    if ! grep -qE "$hdr" "$want/$id.txt"; then echo "FAIL  $tag $id: the header does not record the commit it was cut from"; bad=1
+    elif [ -n "$extra" ] && ! grep -qE "$extra" "$want/$id.txt"; then echo "FAIL  $tag $id: the header does not record the sha256 of the preset input"; bad=1; fi
     [ -f "$got/$id.txt" ] || continue
     if ! cmp -s <(grep -v '^#' "$want/$id.txt") <(grep -v '^#' "$got/$id.txt"); then
       d="$(diff <(grep -v '^#' "$want/$id.txt") <(grep -v '^#' "$got/$id.txt"))"
@@ -180,11 +181,11 @@ golden_compare() {
 }
 # with_header <dir> : the files of <dir> with a provenance line after the first, so a generated set can stand in for a committed one
 with_header() { local f; for f in "$1"/*.txt; do awk 'NR == 2 { print "# cut from core/ at commit 0000000000000000000000000000000000000000 preset input sha256 0000000000000000000000000000000000000000000000000000000000000000 (a plant reference)" } { print }' "$f" >"$f.h" && mv "$f.h" "$f"; done; }
-# golden_suite <name> <committed dir> <ids> <tag> <noun> <plural> <source> <header regex> <runs summary> -- <generator args before OUTDIR / --perturb>...
+# golden_suite <name> <committed dir> <ids> <tag> <noun> <plural> <source> <header regex> <extra header regex or empty> <runs summary> -- <generator args before OUTDIR / --perturb>...
 # The plants, then the check of the committed set against both int128 paths.
 golden_suite() {
-  local name="$1" cdir="$2" ids="$3" tag="$4" noun="$5" plural="$6" src="$7" hdr="$8" runs="$9" gw="$gwork/$1" id bin n mid plant out want
-  shift 10
+  local name="$1" cdir="$2" ids="$3" tag="$4" noun="$5" plural="$6" src="$7" hdr="$8" extra="$9" runs="${10}" gw="$gwork/$1" id bin n mid plant out want
+  shift 11
   local gen=("$@")   # (expanded as ${gen[@]+...} everywhere: macOS bash 3.2 treats an empty array as unset under set -u) what follows `--`: the generator's arguments up to (not including) --perturb / OUTDIR
   mkdir -p "$gw/clean" "$gw/ref"
   if "$build/arp_goldens" ${gen[@]+"${gen[@]}"} "$gw/clean" && cp "$gw/clean"/*.txt "$gw/ref"/; then with_header "$gw/ref"; else echo "FAIL  $tag: arp_goldens did not run"; golden_rc=1; fi
@@ -193,25 +194,28 @@ golden_suite() {
   while read -r id; do
     named_n=$((named_n + 1))
     rm -rf "$gw/p" && mkdir -p "$gw/p" && "$build/arp_goldens" ${gen[@]+"${gen[@]}"} --perturb "$id" "$gw/p" >/dev/null 2>&1
-    out="$(golden_compare "$gw/ref" "$gw/p" "$ids" "$tag" "$noun" "$src" "$hdr" 2>&1)"
+    out="$(golden_compare "$gw/ref" "$gw/p" "$ids" "$tag" "$noun" "$src" "$hdr" "$extra" 2>&1)"
     if [ "$(echo "$out" | grep -c '^FAIL')" = 1 ] && grep -q "^FAIL  $tag $id: " <<<"$out"; then named_ok=$((named_ok + 1)); else named_bad="$named_bad $id"; fi
   done <<<"$ids"
-  if [ "$named_n" -gt 0 ] && [ "$named_ok" = "$named_n" ] && golden_compare "$gw/ref" "$gw/clean" "$ids" "$tag" "$noun" "$src" "$hdr" >/dev/null; then
+  if [ "$named_n" -gt 0 ] && [ "$named_ok" = "$named_n" ] && golden_compare "$gw/ref" "$gw/clean" "$ids" "$tag" "$noun" "$src" "$hdr" "$extra" >/dev/null; then
     echo "PASS  $tag plant: one event of one $noun changed is named under that $noun alone, for each of the $named_n $plural (and the unperturbed run matches itself)"
   else
     echo "FAIL  $tag plant: a perturbed $noun was not named alone (missed:$named_bad)"; golden_rc=1
   fi
   # plants 2-5: the committed set with one run line edited / one excerpt (ev) line edited / one file missing / one provenance line missing
   mid="$(echo "$ids" | sed -n "$(( (named_n + 1) / 2 ))p")"
-  for plant in edit edit-ev missing header; do
+  local plants="edit edit-ev missing header"
+  [ -z "$extra" ] || plants="$plants header-input"
+  for plant in $plants; do
     rm -rf "$gw/m" && mkdir -p "$gw/m" && cp "$cdir"/*.txt "$gw/m"/ 2>/dev/null
     case "$plant" in
       edit) awk '!done && /^run / { sub(/events-hash=./, "events-hash=x"); done = 1 } { print }' "$cdir/$mid.txt" >"$gw/m/$mid.txt"; want="^FAIL  $tag $mid: 1 line" ;;
       edit-ev) awk '!done && /^ev / { sub(/ vel=[0-9]+/, " vel=999"); done = 1 } { print }' "$cdir/$mid.txt" >"$gw/m/$mid.txt"; want="^FAIL  $tag $mid: 1 line" ;;
       missing) rm -f "$gw/m/$mid.txt"; want="^FAIL  $tag $mid: no committed golden" ;;
-      header) grep -v '^# cut from core/' "$cdir/$mid.txt" >"$gw/m/$mid.txt"; want="^FAIL  $tag $mid: the header does not record" ;;
+      header) grep -v '^# cut from core/' "$cdir/$mid.txt" >"$gw/m/$mid.txt"; want="^FAIL  $tag $mid: the header does not record the commit" ;;
+      header-input) sed -E '/^# cut from core\// s/ preset input sha256 [0-9a-f]{64}//' "$cdir/$mid.txt" >"$gw/m/$mid.txt"; want="^FAIL  $tag $mid: the header does not record the sha256 of the preset input" ;;
     esac
-    out="$(golden_compare "$gw/m" "$gw/clean" "$ids" "$tag" "$noun" "$src" "$hdr" 2>&1)"
+    out="$(golden_compare "$gw/m" "$gw/clean" "$ids" "$tag" "$noun" "$src" "$hdr" "$extra" 2>&1)"
     if [ "$(echo "$out" | grep -c '^FAIL')" = 1 ] && grep -q "$want" <<<"$out"; then
       echo "PASS  $tag plant ($plant): $(echo "$out" | sed 's/^FAIL  //' | cut -c1-160)"
     else
@@ -220,17 +224,17 @@ golden_suite() {
   done
   for bin in arp_goldens arp_goldens_soft; do
     rm -rf "$gw/$bin" && mkdir -p "$gw/$bin"
-    if "$build/$bin" ${gen[@]+"${gen[@]}"} "$gw/$bin" && golden_compare "$cdir" "$gw/$bin" "$ids" "$tag" "$noun" "$src" "$hdr"; then
+    if "$build/$bin" ${gen[@]+"${gen[@]}"} "$gw/$bin" && golden_compare "$cdir" "$gw/$bin" "$ids" "$tag" "$noun" "$src" "$hdr" "$extra"; then
       echo "PASS  ${tag}s ($bin): $(echo "$ids" | wc -l | tr -d ' ') $plural x $(grep -c '^run ' "$gw/$bin/$mid.txt") runs ($runs) and an event excerpt each match ${cdir#$repo/}/ (cut from $(sed -n -E 's/^# cut from core\/ at commit ([0-9a-f]{10}).*/\1/p' "$cdir/$mid.txt"))"
     else
       echo "FAIL  ${tag}s ($bin): the shipped core's output differs from ${cdir#$repo/}/ (a deliberate change needs tools/core_golden.sh cut and its decision)"; golden_rc=1
     fi
   done
 }
-golden_suite goldens "$golden_dir" "$golden_ids" golden "bank pattern" "bank patterns" "spec/bank/starter.json" '^# cut from core/ at commit [0-9a-f]{40} ' \
+golden_suite goldens "$golden_dir" "$golden_ids" golden "bank pattern" "bank patterns" "spec/bank/starter.json" '^# cut from core/ at commit [0-9a-f]{40} ' "" \
   "3 orders x 3 rates x 2 block sizes, and a swung pair" --
 golden_suite preset-goldens "$golden_dir/presets" "$preset_ids" "golden preset" "factory preset" "factory presets" "presets/factory" \
-  '^# cut from core/ at commit [0-9a-f]{40} .*preset input sha256 [0-9a-f]{64} ' "3 rates x 2 block sizes" -- --presets "$gwork/presets.flat"
+  '^# cut from core/ at commit [0-9a-f]{40} ' '^# cut from core/ at commit [0-9a-f]{40} .*preset input sha256 [0-9a-f]{64} ' "3 rates x 2 block sizes" -- --presets "$gwork/presets.flat"
 [ "$golden_rc" = 0 ] || rc=1
 
 # The user pattern's text (D-065): the committed known answers (tests/core/user_pattern_known.txt, which arp_tests reproduces with the core's reader and writer)

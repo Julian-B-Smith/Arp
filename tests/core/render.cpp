@@ -471,7 +471,7 @@ std::vector<Scenario> buildPresetScenarios(const std::vector<arp_test::LoadedPre
         "again in the same order and held for one bar; a pause; then two notes (C and G) for one bar. "
         "Listen for what the preset is for, and for anything that sounds wrong or tuneless in it. The settings listed are what it changes from the defaults, "
         "except the module switch (`enabled`), which every preset but Init turns on and which is not listed. "
-        "In Init the arp is off: the quiet sine is the held keys passed around it, not a sound to judge.");
+        "In Init the arp is off: the quiet sine is the held keys passed around it, not a sound to judge.", arp_test::kPhraseBpm);
     s.s0 = p.settings;
     s.scale0 = Scale{0, arp_test::kPhraseScaleMask};
     s.extra.push_back("Horde's scale: C natural minor");

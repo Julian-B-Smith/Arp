@@ -18,24 +18,29 @@
 // The run's length is fixed in samples, not blocks, so the two block sizes of one (order, rate) must give the same line but for the block column.
 //
 // The factory presets (D-068) are pinned the same way, by `arp_goldens --presets FLAT [--perturb STEM] OUTDIR`: one file per preset of the
-// tools/gen_presets.py --flat input, tests/core/goldens/presets/<stem>.txt. The scenario is NOT the bank's: it is the listening renders' (what the
-// human heard and approved): the preset loaded through preset_load.h, played over the shared phrase of preset_phrase.h with the renderer's host
+// tools/gen_presets.py --flat input, tests/core/goldens/presets/<stem>.txt. The scenario is NOT the bank's: it is the listening renders' phrase and
+// host: the preset loaded through preset_load.h, played over the shared phrase of preset_phrase.h with the renderer's host
 // (4/4 at 120 bpm, horde's scale C natural minor, input events at their exact sample offsets, releases before presses at one sample), run for the
-// phrase's 19 beats and then reset(). Only the sample rates and block sizes are the bank goldens'. The plant (--perturb STEM) changes event #3 of the
+// phrase's 19 beats and then reset(). It ends at EXACTLY 19 beats in samples (D-069); arp_render pads its run to whole 256-sample blocks, so after the
+// phrase the render differs: Legato Weave's render plays one more step on beat 19 (a 2.8 ms G3 at 44.1 kHz, ended by reset) and every render's reset
+// terminals land up to 255 samples later. Every event inside the phrase agrees with the render. Only the sample rates and block sizes are the bank goldens'. The plant (--perturb STEM) changes event #3 of the
 // first run, or, for a preset that plays fewer than 4 events (Init: the arp is off), the run's events hash: every preset must be able to go red.
 // Links the shipped library (no ARP_PLANTS): there is no fault switch in it to leave on by accident.
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
 
+#ifndef ARP_GOLDENS_BANK_ONLY   // tools/core_golden.sh cutting the bank from a core too old to hold randomize.cpp (preset_load.h needs it)
+#include <fstream>
 #include "preset_load.h"
 #include "preset_phrase.h"
+#endif
 #include "stream_digest.h"
 #include "arp/bank_data.h"
 #include "arp/core.h"
@@ -152,6 +157,7 @@ RunOut runOne(int pattern, Order order, int swing, int sr, int block, bool pertu
   return out;
 }
 
+#ifndef ARP_GOLDENS_BANK_ONLY
 // One preset run: its settings over the shared phrase at `sr`, in blocks of `block`, then reset(). Input is delivered as arp_render does: sorted
 // by sample with releases before presses, each at its exact offset in the block it lands in.
 struct PresetOut {
@@ -167,7 +173,7 @@ PresetOut runPreset(const arp_test::LoadedPreset& preset, int sr, int block, boo
   auto core = std::make_unique<Core>();
   if (!core->prepare(sr, block)) { std::fprintf(stderr, "prepare(%d, %d) refused\n", sr, block); std::exit(2); }
   const std::int64_t total = arp_test::phraseSample(arp_test::kPhraseBeats, sr);
-  const std::int64_t inc = static_cast<std::int64_t>(arp_test::kPhraseBpm * 1000.0) * kTpq;
+  const std::int64_t inc = std::llround(arp_test::kPhraseBpm * 1000.0) * kTpq;   // the renderer's arithmetic (render.cpp run())
   struct In { std::int64_t at; int prio; Event e; };   // prio: releases first, then presses (the renderer's order; it has no pedal here)
   std::vector<In> ins;
   for (const arp_test::PhraseNote& n : arp_test::phraseNotes(sr)) {
@@ -262,9 +268,9 @@ int writePresets(const char* flatPath, const char* perturbStem, const char* outD
     std::FILE* f = std::fopen(path.c_str(), "w");
     if (f == nullptr) { std::fprintf(stderr, "arp_goldens: cannot write %s\n", path.c_str()); return 2; }
     std::fprintf(f, "# arp factory-preset golden v1 (tests/core/goldens.cpp, D-068): factory preset `%s` (presets/factory/%s.json), played by the SHIPPED core (no ARP_PLANTS).\n", p.id.c_str(), p.id.c_str());
-    std::fprintf(f, "# scenario: the listening renders' (tests/core/render.cpp, so what was heard is what is pinned): the preset loaded through tests/core/preset_load.h from tools/gen_presets.py --flat, over the shared\n");
+    std::fprintf(f, "# scenario: the listening renders' phrase and host (tests/core/render.cpp): the preset loaded through tests/core/preset_load.h from tools/gen_presets.py --flat, over the shared\n");
     std::fprintf(f, "#   phrase of tests/core/preset_phrase.h (C3 Eb3 G3 Bb3 pressed G C Bb Eb at beat 0, released before beat 8, struck again 8-12, then C3 G3 14-18; velocity 100), 4/4 at 120 bpm,\n");
-    std::fprintf(f, "#   horde's scale C natural minor; %g beats, then reset(). The arp is %s in this preset.\n", arp_test::kPhraseBeats, p.settings.enabled ? "on" : "OFF (Init: no events are expected)");
+    std::fprintf(f, "#   horde's scale C natural minor; exactly %g beats in samples, then reset() (D-069: arp_render pads to whole 256-sample blocks, so its tail differs: Legato Weave's render has one more step on beat 19, a 2.8 ms G3 at 44.1 kHz ended by reset, and every render's reset terminals land up to 255 samples later; inside the phrase every event agrees). The arp is %s in this preset.\n", arp_test::kPhraseBeats, p.settings.enabled ? "on" : "OFF (Init: no events are expected)");
     std::fprintf(f, "# run lines: sample rate, block size, event counts, then 64-bit FNV-1a hashes of every field of every event, of every step record, and of the counters\n");
     std::fprintf(f, "#   (tests/core/stream_digest.h). The run's length is fixed in samples, so the two block sizes of one rate must read the same but for the block column.\n");
     std::fprintf(f, "# ev lines: an excerpt of the run `48000 61`, in three windows. Columns: sample, type, key, velocity, trigger lane, stream, output ref id (an off names its on by it), tick (-1: none), the step that produced it.\n");
@@ -288,6 +294,7 @@ int writePresets(const char* flatPath, const char* perturbStem, const char* outD
   }
   return 0;
 }
+#endif  // ARP_GOLDENS_BANK_ONLY
 
 }  // namespace
 
@@ -302,7 +309,11 @@ int main(int argc, char** argv) {
     else { std::fprintf(stderr, "usage: arp_goldens [--presets FLAT] [--perturb PATTERN_ID_OR_PRESET_STEM] OUTDIR\n"); return 2; }
   }
   if (outDir == nullptr) { std::fprintf(stderr, "usage: arp_goldens [--presets FLAT] [--perturb PATTERN_ID_OR_PRESET_STEM] OUTDIR\n"); return 2; }
+#ifdef ARP_GOLDENS_BANK_ONLY
+  if (flatPath != nullptr) { std::fprintf(stderr, "arp_goldens: built bank-only (ARP_GOLDENS_BANK_ONLY): no --presets\n"); return 2; }
+#else
   if (flatPath != nullptr) return writePresets(flatPath, perturbId, outDir);   // the preset goldens: a different set of files, same machinery
+#endif
   if (perturbId != nullptr) {
     bool known = false;
     for (int p = 0; p < kBankCount; ++p) known = known || std::strcmp(kBankIds[p], perturbId) == 0;
