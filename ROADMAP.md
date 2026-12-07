@@ -389,7 +389,7 @@ Scoped at the post-1.0 gate with the human: where the step sequencer begins
      nothing clamped or refused; each rule with a must-fail plant; (3) each preset rendered by the shipped core over the shared
      phrase onto the listening page; (4) the human's keep/change/drop by ear; (5) then the preset goldens cut (`tools/core_golden.sh`,
      a recorded decision) and the sizes sent to horde (seq 18 item 3).
-     **(1)-(4) built; the re-listen passed 2026-12-07 (D-068).** **Acceptance for (5), the preset goldens (D-068):**
+     **(1)-(4) built; the re-listen passed 2026-12-07 (D-068). (5) built 2026-12-07: 13 preset goldens cut from 86fd663, critic ACCEPT WITH FIXES, all fixed (D-069). The sizes to horde ride the readiness notice.** **Acceptance for (5), the preset goldens (D-068):**
      a. `tests/core/goldens/presets/<stem>.txt`, one per file of `presets/factory/`, what the SHIPPED core (no ARP_PLANTS) plays for the
         preset loaded through `tests/core/preset_load.h` from `tools/gen_presets.py --flat`, over the shared phrase exactly as
         `arp_render` plays it (one definition of the phrase, used by both), at the bank goldens' sample rates and block sizes; the
