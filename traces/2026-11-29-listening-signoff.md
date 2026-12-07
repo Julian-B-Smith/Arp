@@ -19,3 +19,6 @@
     octave below the bass (E♭2 G2 B♭2 under C3), heard as a second, lower bass. Ruled: Stride back to `accent_one`, `octave_leap` to
     Two-Octave Climb (D-066). Both are re-rendered for one more listen.
 - **Verify:** `./verify fast` on the commit that carries this trace and D-066 (result in the PR).
+- **Re-listen, 2026-12-07 (D-068):** the two presets D-066 changed, re-rendered from `m3/factory-presets` at 8da0b38 (a second render
+  byte-identical) and served as a two-card page: Two-Octave Climb "sounds right", Stride Bass "sounds right" (2 of 2). All 13 presets kept;
+  the preset goldens follow (D-068).

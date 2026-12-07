@@ -1653,3 +1653,14 @@ A critic of D-065's reader (ACCEPT WITH FIXES, no HIGH) found the lab's CORE rea
 strict as SPEC and the core before 1.0 (CLAUDE.md §Domain: the lab's core keeps matching the spec), so any file reads the same in
 both. Rejected: a recorded permanent difference. Also: criterion 3's wording amended to match the rule (malformed text refused;
 well-formed wrong-typed or out-of-range fields read by default-or-clamp).
+
+## D-068 — The re-listen passed; the preset goldens are pinned like the bank's (RATIFIED by poll, 2026-12-07)
+
+The human re-heard the two presets D-066 changed (Two-Octave Climb on `octave_leap`, Stride Bass on `accent_one`) and marked both
+"sounds right" (2 of 2; `traces/2026-11-29-listening-signoff.md`), so all 13 factory presets are kept. `tools/core_golden.sh` cuts only
+the bank-pattern goldens, so cutting the preset goldens needs a generator, a check in `tools/core_test.sh` (a gate `./verify` runs) and
+new files under the protected `tests/core/goldens/`: the human approved all three. **Chosen, as recommended:** pin each preset as the
+bank patterns are pinned (D-046): one file per preset, the preset loaded from its file through the core's own parameter API (the loader
+the preset gate uses) and played over the shared phrase the human heard, at the bank goldens' sample rates and block sizes, on both
+int128 paths, with a must-fail plant per preset. Rejected: one run per preset (misses a rate- or block-specific fault); no preset goldens
+(nothing would catch a core change that moves a preset's sound through a combination of settings).

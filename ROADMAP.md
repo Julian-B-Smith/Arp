@@ -389,6 +389,15 @@ Scoped at the post-1.0 gate with the human: where the step sequencer begins
      nothing clamped or refused; each rule with a must-fail plant; (3) each preset rendered by the shipped core over the shared
      phrase onto the listening page; (4) the human's keep/change/drop by ear; (5) then the preset goldens cut (`tools/core_golden.sh`,
      a recorded decision) and the sizes sent to horde (seq 18 item 3).
+     **(1)-(4) built; the re-listen passed 2026-12-07 (D-068).** **Acceptance for (5), the preset goldens (D-068):**
+     a. `tests/core/goldens/presets/<stem>.txt`, one per file of `presets/factory/`, what the SHIPPED core (no ARP_PLANTS) plays for the
+        preset loaded through `tests/core/preset_load.h` from `tools/gen_presets.py --flat`, over the shared phrase exactly as
+        `arp_render` plays it (one definition of the phrase, used by both), at the bank goldens' sample rates and block sizes; the
+        format of the bank goldens (header, run lines of hashes, an event excerpt), the two block sizes of one rate reading the same;
+     b. `tools/core_golden.sh cut` writes them too, each header recording the cut commit and the sha256 of the preset input;
+     c. `tools/core_test.sh` checks them on both int128 paths: the committed set exactly the factory stems, every file reproduced;
+     d. a must-fail plant per preset: perturbing one preset's output turns the check red under that preset's name and no other;
+     e. the bank goldens, the stream digests and the listening renders byte-identical; `./verify fast` green.
 
 - **After 1.0 (D-066):** an option for whether re-pressing a latched note releases it (today always on); a new setting, so a
   `spec/params.json` change, a new `module_version` and a preset migration.
