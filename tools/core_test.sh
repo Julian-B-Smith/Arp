@@ -230,7 +230,7 @@ golden_suite() {
 golden_suite goldens "$golden_dir" "$golden_ids" golden "bank pattern" "bank patterns" "spec/bank/starter.json" '^# cut from core/ at commit [0-9a-f]{40} ' \
   "3 orders x 3 rates x 2 block sizes, and a swung pair" --
 golden_suite preset-goldens "$golden_dir/presets" "$preset_ids" "golden preset" "factory preset" "factory presets" "presets/factory" \
-  '^# cut from core/ at commit [0-9a-f]{40} .* preset input sha256 [0-9a-f]{64} ' "3 rates x 2 block sizes" -- --presets "$gwork/presets.flat"
+  '^# cut from core/ at commit [0-9a-f]{40} .*preset input sha256 [0-9a-f]{64} ' "3 rates x 2 block sizes" -- --presets "$gwork/presets.flat"
 [ "$golden_rc" = 0 ] || rc=1
 
 # The user pattern's text (D-065): the committed known answers (tests/core/user_pattern_known.txt, which arp_tests reproduces with the core's reader and writer)

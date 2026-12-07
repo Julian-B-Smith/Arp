@@ -1,0 +1,96 @@
+# arp factory-preset golden v1 (tests/core/goldens.cpp, D-068): factory preset `pairs` (presets/factory/pairs.json), played by the SHIPPED core (no ARP_PLANTS).
+# cut from core/ at commit ad00d7b5bbc53a1047ad3c6fa13af016f57d19ab by tools/core_golden.sh cut: core/src/core.cpp sha256 20f5dc186ffddf6b1d4b3f368199192ab2ab9d971954bc3ecd5ea08d38091130, core/include/arp/bank_data.h sha256 87876a9f7681733500c17e65463f043b1be4f5bda8a77aff5949347c3a4b3723; generator tests/core/goldens.cpp sha256 de6f04fc1b1cb3f460573ec20be88a671ef3cb5df229361cc3a5dec0bc634f22, tests/core/stream_digest.h sha256 9122f18c999846d68c5da5d2e568264b849780e27730520d176544065f0a2cc9; tests/core/preset_load.h sha256 ae3afb809d6bf883ee8c1e306cd875e156f57fe57f52bb3e3c3c86acb3385644, tests/core/preset_phrase.h sha256 5e935678e54e423f0a6057aee95e4dda00d2246f6b96c77ee90f50151d40a882; preset input sha256 ce1355dc3836d23c3431221db13518757e047fd88aad197c58c9cd8c621415e9 (its lines of tools/gen_presets.py --flat), presets/factory/pairs.json sha256 f2f7e5f6e1b9d01e95c2f8a776e6a53bbae462d5392f17b4def59599c9d49e5a
+# scenario: the listening renders' (tests/core/render.cpp, so what was heard is what is pinned): the preset loaded through tests/core/preset_load.h from tools/gen_presets.py --flat, over the shared
+#   phrase of tests/core/preset_phrase.h (C3 Eb3 G3 Bb3 pressed G C Bb Eb at beat 0, released before beat 8, struck again 8-12, then C3 G3 14-18; velocity 100), 4/4 at 120 bpm,
+#   horde's scale C natural minor; 19 beats, then reset(). The arp is on in this preset.
+# run lines: sample rate, block size, event counts, then 64-bit FNV-1a hashes of every field of every event, of every step record, and of the counters
+#   (tests/core/stream_digest.h). The run's length is fixed in samples, so the two block sizes of one rate must read the same but for the block column.
+# ev lines: an excerpt of the run `48000 61`, in three windows. Columns: sample, type, key, velocity, trigger lane, stream, output ref id (an off names its on by it), tick (-1: none), the step that produced it.
+# Changing ANY line here needs a deliberate re-cut (tools/core_golden.sh cut), recorded with its decision.
+run 44100 61 events=192 on=96 off=96 trig=0 events-hash=164f45b11d9c2a71 steps-hash=c0ef071343d6f3c6 counters-hash=890dd8e8767bb5e0
+run 44100 4096 events=192 on=96 off=96 trig=0 events-hash=164f45b11d9c2a71 steps-hash=c0ef071343d6f3c6 counters-hash=890dd8e8767bb5e0
+run 48000 61 events=192 on=96 off=96 trig=0 events-hash=546c2bd359d99d8d steps-hash=2ece568481bd2a22 counters-hash=890dd8e8767bb5e0
+run 48000 4096 events=192 on=96 off=96 trig=0 events-hash=546c2bd359d99d8d steps-hash=2ece568481bd2a22 counters-hash=890dd8e8767bb5e0
+run 96000 61 events=192 on=96 off=96 trig=0 events-hash=8a08cc12f46209e9 steps-hash=a50a0e5d9ccfb4cc counters-hash=890dd8e8767bb5e0
+run 96000 4096 events=192 on=96 off=96 trig=0 events-hash=8a08cc12f46209e9 steps-hash=a50a0e5d9ccfb4cc counters-hash=890dd8e8767bb5e0
+# the first bar
+ev 0 on key=48 vel=100 lane=0 stream=arp ref=0 tick=0 step=0
+ev 0 on key=51 vel=100 lane=0 stream=arp ref=1 tick=0 step=0
+ev 6400 off key=0 vel=64 lane=0 stream=arp ref=0 tick=4096 step=0
+ev 6400 off key=0 vel=64 lane=0 stream=arp ref=1 tick=4096 step=0
+ev 8000 on key=51 vel=100 lane=0 stream=arp ref=2 tick=5120 step=1
+ev 8000 on key=55 vel=100 lane=0 stream=arp ref=3 tick=5120 step=1
+ev 14400 off key=0 vel=64 lane=0 stream=arp ref=2 tick=9216 step=0
+ev 14400 off key=0 vel=64 lane=0 stream=arp ref=3 tick=9216 step=0
+ev 16000 on key=55 vel=100 lane=0 stream=arp ref=4 tick=10240 step=2
+ev 16000 on key=58 vel=100 lane=0 stream=arp ref=5 tick=10240 step=2
+ev 22400 off key=0 vel=64 lane=0 stream=arp ref=4 tick=14336 step=0
+ev 22400 off key=0 vel=64 lane=0 stream=arp ref=5 tick=14336 step=0
+ev 24000 on key=51 vel=100 lane=0 stream=arp ref=6 tick=15360 step=3
+ev 24000 on key=55 vel=100 lane=0 stream=arp ref=7 tick=15360 step=3
+ev 30400 off key=0 vel=64 lane=0 stream=arp ref=6 tick=19456 step=0
+ev 30400 off key=0 vel=64 lane=0 stream=arp ref=7 tick=19456 step=0
+ev 32000 on key=55 vel=100 lane=0 stream=arp ref=8 tick=20480 step=4
+ev 32000 on key=58 vel=100 lane=0 stream=arp ref=9 tick=20480 step=4
+ev 38400 off key=0 vel=64 lane=0 stream=arp ref=8 tick=24576 step=0
+ev 38400 off key=0 vel=64 lane=0 stream=arp ref=9 tick=24576 step=0
+ev 40000 on key=58 vel=100 lane=0 stream=arp ref=10 tick=25600 step=5
+ev 40000 on key=62 vel=100 lane=0 stream=arp ref=11 tick=25600 step=5
+ev 46400 off key=0 vel=64 lane=0 stream=arp ref=10 tick=29696 step=0
+ev 46400 off key=0 vel=64 lane=0 stream=arp ref=11 tick=29696 step=0
+ev 48000 on key=55 vel=100 lane=0 stream=arp ref=12 tick=30720 step=6
+ev 48000 on key=58 vel=100 lane=0 stream=arp ref=13 tick=30720 step=6
+ev 54400 off key=0 vel=64 lane=0 stream=arp ref=12 tick=34816 step=0
+ev 54400 off key=0 vel=64 lane=0 stream=arp ref=13 tick=34816 step=0
+ev 56000 on key=58 vel=100 lane=0 stream=arp ref=14 tick=35840 step=7
+ev 56000 on key=62 vel=100 lane=0 stream=arp ref=15 tick=35840 step=7
+ev 62400 off key=0 vel=64 lane=0 stream=arp ref=14 tick=39936 step=0
+ev 62400 off key=0 vel=64 lane=0 stream=arp ref=15 tick=39936 step=0
+ev 64000 on key=62 vel=100 lane=0 stream=arp ref=16 tick=40960 step=8
+ev 64000 on key=65 vel=100 lane=0 stream=arp ref=17 tick=40960 step=8
+ev 70400 off key=0 vel=64 lane=0 stream=arp ref=16 tick=45056 step=0
+ev 70400 off key=0 vel=64 lane=0 stream=arp ref=17 tick=45056 step=0
+ev 72000 on key=48 vel=100 lane=0 stream=arp ref=18 tick=46080 step=9
+ev 72000 on key=51 vel=100 lane=0 stream=arp ref=19 tick=46080 step=9
+ev 78400 off key=0 vel=64 lane=0 stream=arp ref=18 tick=50176 step=0
+ev 78400 off key=0 vel=64 lane=0 stream=arp ref=19 tick=50176 step=0
+ev 80000 on key=51 vel=100 lane=0 stream=arp ref=20 tick=51200 step=10
+ev 80000 on key=55 vel=100 lane=0 stream=arp ref=21 tick=51200 step=10
+ev 86400 off key=0 vel=64 lane=0 stream=arp ref=20 tick=55296 step=0
+ev 86400 off key=0 vel=64 lane=0 stream=arp ref=21 tick=55296 step=0
+ev 88000 on key=55 vel=100 lane=0 stream=arp ref=22 tick=56320 step=11
+ev 88000 on key=58 vel=100 lane=0 stream=arp ref=23 tick=56320 step=11
+ev 94400 off key=0 vel=64 lane=0 stream=arp ref=22 tick=60416 step=0
+ev 94400 off key=0 vel=64 lane=0 stream=arp ref=23 tick=60416 step=0
+# the chord released and struck again
+ev 182400 off key=0 vel=64 lane=0 stream=arp ref=44 tick=116736 step=0
+ev 182400 off key=0 vel=64 lane=0 stream=arp ref=45 tick=116736 step=0
+ev 184000 on key=58 vel=100 lane=0 stream=arp ref=46 tick=117760 step=23
+ev 184000 on key=62 vel=100 lane=0 stream=arp ref=47 tick=117760 step=23
+ev 190400 off key=0 vel=64 lane=0 stream=arp ref=46 tick=121856 step=0
+ev 190400 off key=0 vel=64 lane=0 stream=arp ref=47 tick=121856 step=0
+ev 192000 on key=48 vel=100 lane=0 stream=arp ref=48 tick=122880 step=24
+ev 192000 on key=51 vel=100 lane=0 stream=arp ref=49 tick=122880 step=24
+ev 198400 off key=0 vel=64 lane=0 stream=arp ref=48 tick=126976 step=0
+ev 198400 off key=0 vel=64 lane=0 stream=arp ref=49 tick=126976 step=0
+ev 200000 on key=51 vel=100 lane=0 stream=arp ref=50 tick=128000 step=25
+ev 200000 on key=55 vel=100 lane=0 stream=arp ref=51 tick=128000 step=25
+ev 206400 off key=0 vel=64 lane=0 stream=arp ref=50 tick=132096 step=0
+ev 206400 off key=0 vel=64 lane=0 stream=arp ref=51 tick=132096 step=0
+ev 208000 on key=55 vel=100 lane=0 stream=arp ref=52 tick=133120 step=26
+ev 208000 on key=58 vel=100 lane=0 stream=arp ref=53 tick=133120 step=26
+ev 214400 off key=0 vel=64 lane=0 stream=arp ref=52 tick=137216 step=0
+ev 214400 off key=0 vel=64 lane=0 stream=arp ref=53 tick=137216 step=0
+ev 216000 on key=51 vel=100 lane=0 stream=arp ref=54 tick=138240 step=27
+ev 216000 on key=55 vel=100 lane=0 stream=arp ref=55 tick=138240 step=27
+ev 222400 off key=0 vel=64 lane=0 stream=arp ref=54 tick=142336 step=0
+ev 222400 off key=0 vel=64 lane=0 stream=arp ref=55 tick=142336 step=0
+ev 224000 on key=55 vel=100 lane=0 stream=arp ref=56 tick=143360 step=28
+ev 224000 on key=58 vel=100 lane=0 stream=arp ref=57 tick=143360 step=28
+# the dyad released, through the reset
+ev 422400 off key=0 vel=64 lane=0 stream=arp ref=92 tick=270336 step=0
+ev 422400 off key=0 vel=64 lane=0 stream=arp ref=93 tick=270336 step=0
+ev 424000 on key=55 vel=100 lane=0 stream=arp ref=94 tick=271360 step=53
+ev 424000 on key=62 vel=100 lane=0 stream=arp ref=95 tick=271360 step=53
+ev 430400 off key=0 vel=64 lane=0 stream=arp ref=94 tick=275456 step=0
+ev 430400 off key=0 vel=64 lane=0 stream=arp ref=95 tick=275456 step=0
