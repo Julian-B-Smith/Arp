@@ -57,7 +57,7 @@ The figures are in `docs/horde-copy-in.md`, "CPU envelope" and "The quoted input
 
 - **CPU, settings alone:** every load fits (0 of 195 configurations over). The heaviest is 1.79 % on the native int128 path and
   1.91 % on the two-word path (MSVC). That reading is B++ with randomness at 100, at 192 kHz and blocks of 16. One noisier CPU-time
-  pass read 1.97 %. With randomness off the worst is 1.62 % / 1.72 %.
+  pass read 1.97 % on the 112-note chord with randomness 100. With randomness off the worst is 1.62 % / 1.72 %.
 - **CPU, input:** up to **1,000 incoming note events per second** (NoteOn plus NoteOff), with every setting, randomness at 100
   included, on both int128 paths, at 44.1 to 192 kHz and blocks of 16 to 512.
 - **That input figure's margin is thin, and we state it plainly (D-042):**
@@ -70,7 +70,7 @@ The figures are in `docs/horde-copy-in.md`, "CPU envelope" and "The quoted input
 - **Memory:**
   - `sizeof(arp::Core)` is about 95 KiB of fixed tables.
   - `prepare()` adds the output buffer and the step log: at most about 1.26 MiB, at maxBlock 4096 and 8 kHz.
-  - That makes 1.35 MiB in the worst case, all of it allocated at `prepare()`. Nothing allocates while processing.
+  - That makes 1.35 MiB in the worst case, all of it allocated at construction and `prepare()`. Nothing allocates while processing.
 - **Stack:** the deepest chain on the audio thread is about 16 KB, measured with arm64 clang `-O2`. Other compilers, your MSVC build
   among them, differ. Run `process()` on a stack of 64 KB or more.
 - **The blend:** it stays off and follows 1.0 (D-060). Our answer to your seq 18's 4,096 B is in our seq 19.
@@ -133,7 +133,7 @@ reader for it. It now has both directions, in `arp/user_pattern_text.h`:
 - **`arp::writeUserPattern(pattern, name, saved)`** returns the canonical text. Given the same `saved` date, the bytes are the ones our
   lab exports. You may pass no date.
 - **Threading:** both allocate. Call them off the audio thread, as you call `setUserPattern`. They need no core instance and no lock.
-- **Tested on 351 known texts:** 290 read, 61 refused, with the same result in the core and the lab. Hostile text never crashes either.
+- **Tested on 351 known texts:** 290 read, 61 refused, with the same result in the core and the lab. None of them crashed either.
 
 ## 5. Also built since our last notice
 
