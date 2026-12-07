@@ -1664,3 +1664,12 @@ bank patterns are pinned (D-046): one file per preset, the preset loaded from it
 the preset gate uses) and played over the shared phrase the human heard, at the bank goldens' sample rates and block sizes, on both
 int128 paths, with a must-fail plant per preset. Rejected: one run per preset (misses a rate- or block-specific fault); no preset goldens
 (nothing would catch a core change that moves a preset's sound through a combination of settings).
+
+## D-069 — The preset goldens end at beat 19; Weave's render tail is padding (RATIFIED by poll, 2026-12-07)
+
+A critic of D-068's preset goldens (ACCEPT WITH FIXES, no HIGH) found criterion (a)'s "exactly as `arp_render` plays it" not literally
+true: the renderer pads its run to whole 256-sample blocks (`tests/core/render.cpp`, `nBlocks`), the goldens stop at exactly 19 beats in
+samples. Inside the phrase every event agrees; after it, Legato Weave's render (latch `replace`, 1/8) plays one more step on beat 19
+(a 2.8 ms G3 at 44.1 kHz, ended by the reset), and in every preset the render's reset terminals land up to 255 samples later. No fix
+keeps the renders byte-identical at every rate. **Chosen, as recommended:** the goldens pin the phrase to beat 19; the render's tail is
+a padding artefact, stated in the trace, the goldens' header and ROADMAP; the renders stay as heard. Rejected: trimming all 13 renders.

@@ -393,7 +393,8 @@ Scoped at the post-1.0 gate with the human: where the step sequencer begins
      a. `tests/core/goldens/presets/<stem>.txt`, one per file of `presets/factory/`, what the SHIPPED core (no ARP_PLANTS) plays for the
         preset loaded through `tests/core/preset_load.h` from `tools/gen_presets.py --flat`, over the shared phrase exactly as
         `arp_render` plays it (one definition of the phrase, used by both), at the bank goldens' sample rates and block sizes; the
-        format of the bank goldens (header, run lines of hashes, an event excerpt), the two block sizes of one rate reading the same;
+        format of the bank goldens (header, run lines of hashes, an event excerpt), the two block sizes of one rate reading the same
+        (D-069: the goldens end at exactly beat 19, the render pads to its last block, so the render's tail after the phrase differs);
      b. `tools/core_golden.sh cut` writes them too, each header recording the cut commit and the sha256 of the preset input;
      c. `tools/core_test.sh` checks them on both int128 paths: the committed set exactly the factory stems, every file reproduced;
      d. a must-fail plant per preset: perturbing one preset's output turns the check red under that preset's name and no other;
